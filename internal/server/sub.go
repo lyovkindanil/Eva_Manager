@@ -54,7 +54,7 @@ func (s *Server) subscription(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for _, a := range awgs {
-		key, err := a.Interface.VPNKey(a.Peer, u.Name+" · "+a.Interface.Name)
+		key, err := a.Interface.ClientLink(a.Peer, u.Name+" · "+a.Interface.Name)
 		if err != nil {
 			s.fail(w, err)
 			return

@@ -197,6 +197,10 @@ func TestResourcesAPI(t *testing.T) {
 		if code := b.json("POST", "/api/awg", map[string]any{"host": "vpn.example.com"}, &awgv); code != 201 || awgv.Iface != "awg0" || awgv.Port != 51820 {
 			t.Fatalf("awg: %d %+v", code, awgv)
 		}
+		var wgv AWGView
+		if code := b.json("POST", "/api/awg", map[string]any{"host": "vpn.example.com", "plain": true}, &wgv); code != 201 || !wgv.Plain || !strings.HasPrefix(wgv.Name, "WireGuard") || wgv.Obf.Jc != 0 || wgv.Port == awgv.Port {
+			t.Fatalf("wireguard: %d %+v", code, wgv)
+		}
 
 		expires := time.Now().Add(30 * 24 * time.Hour).UTC().Format(time.RFC3339)
 		var u UserView
@@ -207,7 +211,8 @@ func TestResourcesAPI(t *testing.T) {
 		for _, a := range u.Access {
 			kinds[a.Kind] = a
 		}
-		if len(u.Access) != 3 || kinds["vless"].Link == "" || kinds["hysteria2"].Link == "" || kinds["awg"].AWG == "" || !strings.HasPrefix(u.SubURL, ts.URL+"/sub/") {
+		if len(u.Access) != 4 || kinds["vless"].Link == "" || kinds["hysteria2"].Link == "" || kinds["awg"].AWG == "" ||
+			!strings.HasPrefix(kinds["wireguard"].Link, "wireguard://") || !strings.HasPrefix(u.SubURL, ts.URL+"/sub/") {
 			t.Fatalf("%+v", u)
 		}
 		for _, a := range u.Access {

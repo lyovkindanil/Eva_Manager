@@ -21,6 +21,8 @@ import (
 
 // Значения по умолчанию.
 const (
+	// PlainMTU — MTU обычного WireGuard (как у wg-quick).
+	PlainMTU      = 1420
 	DefaultPort   = 51820
 	DefaultSubnet = "10.8.0.0/24"
 	DefaultMTU    = 1376 // как у AmneziaVPN: с запасом на мусор и S1–S4
@@ -54,6 +56,20 @@ type Settings struct {
 	// DNS — для клиентов, через запятую.
 	DNS string      `json:"dns"`
 	Obf Obfuscation `json:"obfuscation"`
+	// Plain — обычный WireGuard: без маскировки (Obf пуст), клиентам —
+	// ссылка wireguard:// и .conf, который принимает официальное
+	// приложение WireGuard. Сервер — тот же amneziawg-go: без параметров
+	// маскировки он работает как обычный WireGuard.
+	Plain bool `json:"plain,omitempty"`
+}
+
+// Protocol — "wireguard" (Plain) или "amneziawg": вид подключения в
+// карточке пользователя.
+func (in Interface) Protocol() string {
+	if in.Settings.Plain {
+		return "wireguard"
+	}
+	return "amneziawg"
 }
 
 // Obfuscation — маскировка AmneziaWG 2.0 (её понимают amneziawg-go,
@@ -228,6 +244,9 @@ func (in Interface) Validate() error {
 	}
 	if err := s.Obf.Validate(); err != nil {
 		errs = append(errs, err)
+	}
+	if s.Plain && s.Obf != (Obfuscation{}) {
+		errs = append(errs, errors.New("у обычного WireGuard не бывает маскировки"))
 	}
 	if len(errs) > 0 {
 		return fmt.Errorf("AmneziaWG %q: %w", in.Name, errors.Join(errs...))

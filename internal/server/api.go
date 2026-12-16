@@ -161,10 +161,11 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 	s.writeUser(w, r, u, http.StatusCreated)
 }
 
-// Access — способ подключения пользователя: ссылка vless:// или ключ
-// vpn:// AmneziaWG (у него ещё и файл .conf).
+// Access — способ подключения пользователя: ссылка vless:// или
+// hysteria2://, ключ vpn:// AmneziaWG или ссылка wireguard:// (у этих
+// двух ещё и файл .conf).
 type Access struct {
-	Kind string `json:"kind"` // vless | awg
+	Kind string `json:"kind"` // vless | hysteria2 | awg | wireguard
 	Name string `json:"name"`
 	Link string `json:"link"`
 	// AWG — id интерфейса для GET /api/users/{id}/awg/{awg}.
@@ -200,12 +201,12 @@ func (s *Server) writeUser(w http.ResponseWriter, r *http.Request, u *store.User
 		return
 	}
 	for _, a := range awgs {
-		key, err := a.Interface.VPNKey(a.Peer, u.Name+" · "+a.Interface.Name)
+		key, err := a.Interface.ClientLink(a.Peer, u.Name+" · "+a.Interface.Name)
 		if err != nil {
 			s.fail(w, err)
 			return
 		}
-		v.Access = append(v.Access, Access{Kind: "awg", Name: a.Interface.Name, Link: key, AWG: a.Interface.ID})
+		v.Access = append(v.Access, Access{Kind: awgKind(a.Interface), Name: a.Interface.Name, Link: key, AWG: a.Interface.ID})
 	}
 	base, err := s.subBase(r)
 	if err != nil {
@@ -680,6 +681,8 @@ type AWGView struct {
 	DNS       string          `json:"dns"`
 	PublicKey string          `json:"public_key"`
 	Obf       awg.Obfuscation `json:"obfuscation"`
+	// Plain — обычный WireGuard (без маскировки).
+	Plain bool `json:"plain"`
 	Running   bool            `json:"running"`
 	Problem   string          `json:"problem,omitempty"`
 }
@@ -687,7 +690,7 @@ type AWGView struct {
 func (s *Server) awgView(in awg.Interface) AWGView {
 	pub, _ := awg.PublicKey(in.Settings.PrivateKey)
 	v := AWGView{ID: in.ID, NodeID: in.NodeID, Name: in.Name, Iface: in.Iface, Port: in.Port, Host: in.LinkHost, Enabled: in.Enabled,
-		Subnet: in.Settings.Subnet, MTU: in.Settings.MTU, DNS: in.Settings.DNS, PublicKey: pub, Obf: in.Settings.Obf}
+		Subnet: in.Settings.Subnet, MTU: in.Settings.MTU, DNS: in.Settings.DNS, PublicKey: pub, Obf: in.Settings.Obf, Plain: in.Settings.Plain}
 	var statuses []awg.Status
 	if st := s.Remotes.State(in.NodeID); st.Agent != nil {
 		statuses = st.Agent.AWG // сервер с агентом
@@ -719,6 +722,14 @@ func (s *Server) listAWG(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
+// awgKind — вид подключения интерфейса в Access: awg или wireguard.
+func awgKind(in awg.Interface) string {
+	if in.Settings.Plain {
+		return "wireguard"
+	}
+	return "awg"
+}
+
 type awgInput struct {
 	// NodeID — сервер; пусто — сервер панели.
 	NodeID string `json:"node_id"`
@@ -727,6 +738,8 @@ type awgInput struct {
 	Port   int    `json:"port"`
 	Subnet string `json:"subnet"`
 	DNS    string `json:"dns"`
+	// Plain — обычный WireGuard без маскировки AmneziaWG.
+	Plain bool `json:"plain"`
 }
 
 func (s *Server) createAWG(w http.ResponseWriter, r *http.Request) {
@@ -755,7 +768,7 @@ func (s *Server) createAWG(w http.ResponseWriter, r *http.Request) {
 	}
 	sys := s.systemOf(ctx, node)
 	a, err := awg.NewOnNode(store.NewID(), node.ID, awg.Options{Name: strings.TrimSpace(in.Name), Host: host,
-		Port: in.Port, Subnet: strings.TrimSpace(in.Subnet), DNS: strings.TrimSpace(in.DNS),
+		Port: in.Port, Subnet: strings.TrimSpace(in.Subnet), DNS: strings.TrimSpace(in.DNS), Plain: in.Plain,
 		System: awg.System{UDPBusy: s.udpBusyOn(ctx, node.ID, "udp", sys), Nets: sys.nets}}, existing)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())

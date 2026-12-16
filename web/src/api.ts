@@ -72,7 +72,7 @@ export type User = {
   created_at: string;
 };
 
-export type Access = { kind: "vless" | "hysteria2" | "awg"; name: string; link: string; awg?: string };
+export type Access = { kind: "vless" | "hysteria2" | "awg" | "wireguard"; name: string; link: string; awg?: string };
 
 export type UserView = User & { access: Access[]; sub_url: string };
 
@@ -111,6 +111,8 @@ export type AWG = {
   mtu: number;
   dns: string;
   public_key: string;
+  // plain — обычный WireGuard без маскировки AmneziaWG.
+  plain: boolean;
   running: boolean;
   problem?: string;
 };
@@ -186,7 +188,8 @@ export const api = {
   deleteInbound: (id: string) => call<ApplyResult<never>>("DELETE", `/api/inbounds/${id}`),
 
   awg: () => get<AWG[]>("/api/awg"),
-  createAWG: (p: { node_id?: string; name?: string; host: string; port?: number; subnet?: string; dns?: string }) => call<AWG>("POST", "/api/awg", p),
+  createAWG: (p: { node_id?: string; name?: string; host: string; port?: number; subnet?: string; dns?: string; plain?: boolean }) =>
+    call<AWG>("POST", "/api/awg", p),
   patchAWG: (id: string, enabled: boolean) => call<AWG>("PATCH", `/api/awg/${id}`, { enabled }),
   deleteAWG: (id: string) => call("DELETE", `/api/awg/${id}`),
 

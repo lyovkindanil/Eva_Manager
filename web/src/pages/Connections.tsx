@@ -10,7 +10,7 @@ export function Connections() {
   const nodes = useAsync(api.nodes, []);
   const nodeList = nodes.data ?? [];
   const nodeName = (id: string) => (nodeList.length > 1 ? nodeList.find((n) => n.id === id)?.name : undefined);
-  const [adding, setAdding] = useState<"vless" | "hysteria2" | "awg" | null>(null);
+  const [adding, setAdding] = useState<"vless" | "hysteria2" | "awg" | "wireguard" | null>(null);
   const act = useAction();
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -38,13 +38,16 @@ export function Connections() {
           <button className="primary" onClick={() => setAdding("awg")}>
             + AmneziaWG
           </button>
+          <button className="primary" onClick={() => setAdding("wireguard")}>
+            + WireGuard
+          </button>
         </div>
       </div>
       <ErrorBanner error={inbounds.error || awgs.error || nodes.error || act.error} />
       {notice && <div className="banner warn">{notice}</div>}
       <p className="muted">
         Каждый пользователь получает доступ ко всем включённым подключениям на всех серверах. Не забудьте открыть порты на
-        сервере: VLESS — TCP, Hysteria2 и AmneziaWG — UDP.
+        сервере: VLESS — TCP, Hysteria2, AmneziaWG и WireGuard — UDP.
       </p>
 
       {(
@@ -87,7 +90,7 @@ export function Connections() {
         );
       })}
 
-      <h2>AmneziaWG</h2>
+      <h2>AmneziaWG и WireGuard</h2>
       {awgs.data?.length === 0 && <div className="card empty muted">Нет интерфейсов.</div>}
       {awgs.data && awgs.data.length > 0 && (
         <div className="card list">
@@ -136,8 +139,9 @@ export function Connections() {
           }}
         />
       )}
-      {adding === "awg" && (
+      {(adding === "awg" || adding === "wireguard") && (
         <AddAWG
+          plain={adding === "wireguard"}
           nodes={nodeList}
           onClose={() => setAdding(null)}
           onDone={() => {
@@ -198,7 +202,8 @@ function AWGRow({ a, node, busy, onToggle, onDelete }: { a: AWG; node?: string; 
         <span className="row-title">{a.name}</span> {node && <span className="node-tag">{node}</span>}
         <span className="muted">
           {" "}
-          · {a.host}:{a.port}/udp · {a.iface} · {a.subnet} · {state}
+          · {a.plain ? "WireGuard · " : ""}
+          {a.host}:{a.port}/udp · {a.iface} · {a.subnet} · {state}
         </span>
         {a.problem && <span className="problem block">{a.problem}</span>}
       </span>
@@ -382,7 +387,7 @@ function AddHysteria({ nodes, onClose, onDone }: { nodes: Node[]; onClose: () =>
   );
 }
 
-function AddAWG({ nodes, onClose, onDone }: { nodes: Node[]; onClose: () => void; onDone: () => void }) {
+function AddAWG({ plain, nodes, onClose, onDone }: { plain: boolean; nodes: Node[]; onClose: () => void; onDone: () => void }) {
   const [name, setName] = useState("");
   const srv = useServer(nodes);
   const { host, setHost } = srv;
@@ -390,23 +395,30 @@ function AddAWG({ nodes, onClose, onDone }: { nodes: Node[]; onClose: () => void
   const [subnet, setSubnet] = useState("");
   const a = useAction();
   return (
-    <Modal title="AmneziaWG" onClose={onClose}>
+    <Modal title={plain ? "WireGuard" : "AmneziaWG"} onClose={onClose}>
       <form
         className="form"
         onSubmit={(e) => {
           e.preventDefault();
           a.run(async () => {
-            await api.createAWG({ node_id: srv.nodeID, name: name.trim(), host: host.trim(), port: port ? Number(port) : 0, subnet: subnet.trim() });
+            await api.createAWG({ node_id: srv.nodeID, name: name.trim(), host: host.trim(), port: port ? Number(port) : 0, subnet: subnet.trim(), plain });
             onDone();
           });
         }}
       >
         <ErrorBanner error={a.error} />
         <ServerSelect nodes={nodes} value={srv.nodeID} onChange={srv.pick} />
-        <p className="muted">
-          Ключи и маскировка AmneziaWG 2.0 создаются автоматически. Пользователи получат ключ <code>vpn://</code> и файл .conf.
-        </p>
-        <Field label="Название" hint="Пусто — AmneziaWG">
+        {plain ? (
+          <p className="muted">
+            Обычный WireGuard без маскировки — для официального приложения WireGuard и роутеров. Его легко узнаёт DPI: где
+            WireGuard блокируют, берите AmneziaWG. Пользователи получат ссылку <code>wireguard://</code> и файл .conf.
+          </p>
+        ) : (
+          <p className="muted">
+            Ключи и маскировка AmneziaWG 2.0 создаются автоматически. Пользователи получат ключ <code>vpn://</code> и файл .conf.
+          </p>
+        )}
+        <Field label="Название" hint={plain ? "Пусто — WireGuard" : "Пусто — AmneziaWG"}>
           <input autoFocus value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
         <Field label="Адрес сервера">

@@ -38,7 +38,7 @@ type awgNode struct {
 	user *store.User
 }
 
-func newAWGNode(t *testing.T) *awgNode {
+func newAWGNode(t *testing.T, plain bool) *awgNode {
 	if os.Geteuid() != 0 {
 		t.Skip("нужен root: тест поднимает настоящий интерфейс AmneziaWG")
 	}
@@ -68,6 +68,9 @@ func newAWGNode(t *testing.T) *awgNode {
 		t.Fatal(err)
 	}
 	in.Settings.Subnet = "10.66.0.0/24"
+	if plain {
+		in.Settings.Plain, in.Settings.Obf, in.Settings.MTU = true, awg.Obfuscation{}, awg.PlainMTU
+	}
 	if err := st.CreateAWG(ctx, in); err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +155,7 @@ func (n *awgNode) traffic(t *testing.T) int64 {
 // получает сайт через туннель, трафик учитывается. Падение процесса —
 // перезапуск, и пиры возвращаются.
 func TestAWGServer(t *testing.T) {
-	n := newAWGNode(t)
+	n := newAWGNode(t, false)
 	a := n.access(t)
 	conf, err := a.Interface.ClientConf(a.Peer, "")
 	if err != nil {
@@ -204,17 +207,26 @@ func TestAWGServer(t *testing.T) {
 
 // TestVPN4EvaAWG — ключ vpn:// панели открывает сам клиент VPN4Eva
 // (vpn4eva-bench, тот же движок, что в приложении) и ходит через
-// AmneziaWG панели.
+// AmneziaWG панели. Для обычного WireGuard — ссылка wireguard:// и
+// WireGuard без маскировки на сервере.
 func TestVPN4EvaAWG(t *testing.T) {
 	bench := os.Getenv(EnvVPN4EvaBench)
 	if bench == "" {
 		t.Skipf("нужен %s", EnvVPN4EvaBench)
 	}
-	n := newAWGNode(t)
+	t.Run("amneziawg", func(t *testing.T) { vpn4evaAWG(t, bench, false) })
+	t.Run("wireguard", func(t *testing.T) { vpn4evaAWG(t, bench, true) })
+}
+
+func vpn4evaAWG(t *testing.T, bench string, plain bool) {
+	n := newAWGNode(t, plain)
 	a := n.access(t)
-	key, err := a.Interface.VPNKey(a.Peer, "даша · E2E AWG")
+	key, err := a.Interface.ClientLink(a.Peer, "даша · E2E AWG")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if want := map[bool]string{false: "vpn://", true: "wireguard://"}[plain]; !strings.HasPrefix(key, want) {
+		t.Fatalf("ссылка %s, ждали %s", key, want)
 	}
 	prof, _ := json.Marshal(map[string]string{"server": key})
 	profPath := filepath.Join(t.TempDir(), "profile.json")

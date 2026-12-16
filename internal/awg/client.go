@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/url"
 	"strconv"
 	"strings"
 )
@@ -130,6 +131,41 @@ func (in Interface) VPNKey(p Peer, label string) (string, error) {
 		return "", err
 	}
 	return "vpn://" + base64.RawURLEncoding.EncodeToString(qCompress(js)), nil
+}
+
+// ClientLink — строка для подписки и карточки пользователя: ключ vpn://
+// у AmneziaWG, ссылка wireguard:// у обычного WireGuard.
+func (in Interface) ClientLink(p Peer, label string) (string, error) {
+	if in.Settings.Plain {
+		return in.WireGuardURL(p, label)
+	}
+	return in.VPNKey(p, label)
+}
+
+// WireGuardURL — ссылка wireguard://ключ@адрес:порт?publickey=…&address=…
+// (формат v2rayN, Hiddify и VPN4Eva) для обычного WireGuard.
+func (in Interface) WireGuardURL(p Peer, label string) (string, error) {
+	serverPub, err := PublicKey(in.Settings.PrivateKey)
+	if err != nil {
+		return "", err
+	}
+	q := url.Values{}
+	q.Set("publickey", serverPub)
+	if p.PresharedKey != "" {
+		q.Set("presharedkey", p.PresharedKey)
+	}
+	q.Set("address", p.Address.String()+"/32")
+	q.Set("mtu", strconv.Itoa(in.Settings.MTU))
+	q.Set("keepalive", strconv.Itoa(DefaultKeepalive))
+	u := &url.URL{
+		Scheme:   "wireguard",
+		User:     url.User(p.PrivateKey),
+		Host:     in.Endpoint(),
+		Path:     "/",
+		RawQuery: q.Encode(),
+		Fragment: label,
+	}
+	return u.String(), nil
 }
 
 // qCompress — формат qCompress из Qt: длина (4 байта, big-endian) и zlib.
