@@ -117,6 +117,9 @@ export type AWG = {
   problem?: string;
 };
 
+// Дополнительный конфиг Xray («для опытных») и итоговый конфиг сервера панели.
+export type XrayCustom = { custom: string; help: string; config: string; error?: string };
+
 // Изменение инбаунда: запись в базе есть всегда, applied — дошло ли до ядра.
 export type ApplyResult<T> = { item?: T; applied: boolean; error?: string };
 
@@ -171,6 +174,9 @@ export const api = {
   rotateSub: (id: string) => call<UserView>("POST", `/api/users/${id}/rotate-sub`),
   traffic: (id: string, days = 30) => get<TrafficDay[]>(`/api/users/${id}/traffic?days=${days}`),
   awgConfURL: (id: string, awg: string) => `/api/users/${id}/awg/${awg}`,
+
+  xrayCustom: () => get<XrayCustom>("/api/xray/custom"),
+  putXrayCustom: (custom: string) => call<ApplyResult<XrayCustom>>("PUT", "/api/xray/custom", { custom }),
 
   inbounds: () => get<Inbound[]>("/api/inbounds"),
   createInbound: (p: {

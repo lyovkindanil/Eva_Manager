@@ -299,7 +299,7 @@ func (a *agent) putState(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
 	defer cancel()
 	res := node.PushResult{}
-	if a.configChanged(st.Inbounds) {
+	if a.configChanged(st) {
 		if err := a.pn.ApplyLocal(ctx); err != nil {
 			res.ApplyError = err.Error()
 		}
@@ -311,12 +311,12 @@ func (a *agent) putState(w http.ResponseWriter, r *http.Request) {
 }
 
 // configChanged — конфиг Xray из новых инбаундов отличается от работающего.
-func (a *agent) configChanged(inbs []inbound.Inbound) bool {
+func (a *agent) configChanged(st node.State) bool {
 	c := a.cores.core
 	if c.proc == nil {
 		return a.cores.mgr != nil // только AmneziaWG: ApplyLocal = его сверка
 	}
-	cfg, err := inbound.BuildConfig(a.apiAddr, inbs)
+	cfg, err := inbound.Build(inbound.Options{APIAddr: a.apiAddr, Custom: st.XrayCustom}, st.Inbounds)
 	if err != nil {
 		return true // ApplyLocal вернёт ошибку
 	}

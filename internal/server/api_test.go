@@ -263,6 +263,28 @@ func TestResourcesAPI(t *testing.T) {
 			t.Fatal(code)
 		}
 
+		// Дополнительный конфиг Xray: плохой не сохраняется, хороший
+		// применяется и виден в итоговом конфиге без закрытых ключей.
+		if code, body := b.do("PUT", "/api/xray/custom", map[string]any{"custom": `{"inbounds": []}`}, true); code != 400 || !strings.Contains(body, "Подключениях") {
+			t.Fatalf("плохое дополнение: %d %s", code, body)
+		}
+		applies := p.applies
+		var xc struct {
+			Item    XrayCustomView
+			Applied bool
+		}
+		if code := b.json("PUT", "/api/xray/custom", map[string]any{"custom": `{"outbounds": [{"tag": "warp", "protocol": "freedom"}]}`}, &xc); code != 200 || !xc.Applied || p.applies == applies {
+			t.Fatalf("дополнение: %d %+v", code, xc)
+		}
+		var got XrayCustomView
+		b.json("GET", "/api/xray/custom", nil, &got)
+		if !strings.Contains(got.Custom, "warp") || !strings.Contains(got.Config, `"warp"`) || got.Help == "" || got.Error != "" {
+			t.Fatalf("%+v", got)
+		}
+		if strings.Contains(got.Config, `"privateKey": "`) && !strings.Contains(got.Config, `"privateKey": "…"`) {
+			t.Fatal("закрытый ключ в показанном конфиге")
+		}
+
 		// Адрес подписок из настроек.
 		var set Settings
 		if code := b.json("PUT", "/api/settings", map[string]any{"sub_url": "ftp://x"}, nil); code != 400 {

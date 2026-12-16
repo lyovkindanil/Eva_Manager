@@ -243,7 +243,8 @@ h2 {
 }
 
 input,
-select {
+select,
+textarea {
   font: inherit;
   color: var(--text);
   background: var(--bg);
@@ -253,7 +254,8 @@ select {
   width: 100%;
 }
 
-input:focus {
+input:focus,
+textarea:focus {
   outline: 2px solid var(--accent);
   outline-offset: -1px;
 }
@@ -466,6 +468,21 @@ a {
 
 code {
   font: 12px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+
+textarea.code-input {
+  font: 12px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace;
+  resize: vertical;
+}
+
+pre.code-view {
+  font: 12px/1.5 ui-monospace, "Cascadia Mono", Consolas, monospace;
+  background: var(--surface-2);
+  border-radius: 8px;
+  padding: 10px 12px;
+  max-height: 420px;
+  overflow: auto;
+  margin: 8px 0 0;
 }
 
 code.link {

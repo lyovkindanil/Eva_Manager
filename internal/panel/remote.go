@@ -334,6 +334,9 @@ func BuildState(ctx context.Context, st *store.Store, nodeID string) (*node.Stat
 	if s.Inbounds, err = st.Inbounds(ctx, nodeID); err != nil {
 		return nil, err
 	}
+	if s.XrayCustom, err = st.XrayCustom(ctx); err != nil {
+		return nil, err
+	}
 	for _, in := range s.Inbounds {
 		if !in.Enabled {
 			continue

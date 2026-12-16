@@ -231,6 +231,17 @@ func TestAgent(t *testing.T) {
 		t.Fatal("трафик Hysteria2 с сервера NL не дошёл до панели")
 	}
 
+	// Дополнительный конфиг администратора доходит до Xray агента.
+	if err := st.SetSetting(ctx, store.SettingXrayCustom, `{"outbounds": [{"tag": "warp-e2e", "protocol": "freedom"}]}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := pn.ApplyConfig(ctx); err != nil {
+		t.Fatalf("применение дополнения: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(agentDir, "xray", "config.json")); err != nil || !strings.Contains(string(b), "warp-e2e") {
+		t.Fatalf("дополнение не в конфиге агента: %v", err)
+	}
+
 	// Состояние на диске агента: без панели сервер знает пользователей.
 	var saved node.State
 	b, err := os.ReadFile(filepath.Join(agentDir, "agent-state.json"))

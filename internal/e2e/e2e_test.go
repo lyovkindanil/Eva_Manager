@@ -247,7 +247,18 @@ func allowPrivate(t *testing.T, cfg []byte) []byte {
 	if err := json.Unmarshal(cfg, &m); err != nil {
 		t.Fatal(err)
 	}
-	m["routing"] = map[string]any{"rules": []any{}}
+	// Снимаем только правило панели о частных сетях: правила
+	// дополнительного конфига остаются.
+	if r, ok := m["routing"].(map[string]any); ok {
+		kept := []any{}
+		rules, _ := r["rules"].([]any)
+		for _, rule := range rules {
+			if rule.(map[string]any)["outboundTag"] != "block" {
+				kept = append(kept, rule)
+			}
+		}
+		r["rules"] = kept
+	}
 	m["log"] = map[string]any{"loglevel": "debug"} // печатается только при падении
 	for _, o := range m["outbounds"].([]any) {
 		ob := o.(map[string]any)

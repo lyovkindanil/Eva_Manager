@@ -60,6 +60,8 @@ type Server struct {
 	PanelPin node.Pin
 	// AWG — состояние процессов AmneziaWG; nil — недоступно.
 	AWG func() []awg.Status
+	// XrayAPIAddr — адрес gRPC API Xray сервера панели (для показа конфига).
+	XrayAPIAddr string
 	// Web — файлы интерфейса; по умолчанию встроенные.
 	Web fs.FS
 	Log *slog.Logger

@@ -110,7 +110,11 @@ func run(ctx context.Context, cmd string, log *slog.Logger) error {
 		if err != nil {
 			return err
 		}
-		b, err := inbound.BuildConfig(cfg.XrayAPI, inbs)
+		custom, err := st.XrayCustom(ctx)
+		if err != nil {
+			return err
+		}
+		b, err := inbound.Build(inbound.Options{APIAddr: cfg.XrayAPI, Custom: custom}, inbs)
 		if err != nil {
 			return err
 		}

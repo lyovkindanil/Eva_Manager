@@ -44,7 +44,8 @@ func startCores(ctx context.Context, cfg *config.Config, log *slog.Logger, pn *p
 		if x.API, err = xray.Dial(cfg.XrayAPI); err != nil {
 			return nil, err
 		}
-		base, err := inbound.BuildConfig(cfg.XrayAPI, inbs)
+		pn.APIAddr = cfg.XrayAPI
+		base, err := pn.BuildConfig(ctx, inbs)
 		if err != nil {
 			x.API.Close()
 			return nil, err

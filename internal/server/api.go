@@ -44,6 +44,8 @@ func (s *Server) routes(api *http.ServeMux) {
 	api.HandleFunc("PATCH /api/awg/{id}", s.patchAWG)
 	api.HandleFunc("DELETE /api/awg/{id}", s.deleteAWG)
 
+	api.HandleFunc("GET /api/xray/custom", s.getXrayCustom)
+	api.HandleFunc("PUT /api/xray/custom", s.putXrayCustom)
 	api.HandleFunc("GET /api/settings", s.getSettings)
 	api.HandleFunc("PUT /api/settings", s.putSettings)
 	api.HandleFunc("POST /api/apply", s.xrayApply)

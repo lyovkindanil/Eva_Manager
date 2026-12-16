@@ -41,6 +41,8 @@ type Core interface {
 // панели (*store.Store) или состояние, присланное агенту (node.Source).
 type Source interface {
 	Inbounds(ctx context.Context, nodeID string) ([]inbound.Inbound, error)
+	// XrayCustom — дополнительный конфиг Xray администратора.
+	XrayCustom(ctx context.Context) (string, error)
 	ActiveUsersForInbound(ctx context.Context, inboundID string) ([]store.User, error)
 	AWGInterfaces(ctx context.Context, nodeID string) ([]awg.Interface, error)
 	ActiveAWGPeers(ctx context.Context, interfaceID string) ([]awg.Peer, error)
@@ -128,7 +130,7 @@ func (p *Panel) ApplyLocal(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	config, err := inbound.BuildConfig(p.APIAddr, inbounds)
+	config, err := p.BuildConfig(ctx, inbounds)
 	if err != nil {
 		return err
 	}
@@ -150,6 +152,16 @@ func (p *Panel) ApplyLocal(ctx context.Context) error {
 	}
 	p.log().Info("конфиг применён к ядру", "inbounds", len(inbounds))
 	return p.SyncLocal(ctx)
+}
+
+// BuildConfig — конфиг Xray этого сервера из инбаундов и дополнительного
+// конфига администратора.
+func (p *Panel) BuildConfig(ctx context.Context, inbounds []inbound.Inbound) ([]byte, error) {
+	custom, err := p.src().XrayCustom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return inbound.Build(inbound.Options{APIAddr: p.APIAddr, Custom: custom}, inbounds)
 }
 
 // SyncUsers сверяет пользователей с ядрами всех серверов: этого
