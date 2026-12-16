@@ -137,7 +137,7 @@ function AccessCard({ u, a, onQR }: { u: UserView; a: Access; onQR: () => void }
       <div className="card-head">
         <span>
           <span className="row-title">{a.name}</span>{" "}
-          <span className="pill">{a.kind === "awg" ? "AmneziaWG" : "VLESS Reality"}</span>
+          <span className="pill">{a.kind === "awg" ? "AmneziaWG" : a.kind === "hysteria2" ? "Hysteria2" : "VLESS Reality"}</span>
         </span>
       </div>
       <code className="link">{a.link}</code>

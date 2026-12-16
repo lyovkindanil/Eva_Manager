@@ -192,7 +192,7 @@ func (s *Server) writeUser(w http.ResponseWriter, r *http.Request, u *store.User
 			s.fail(w, err)
 			return
 		}
-		v.Access = append(v.Access, Access{Kind: "vless", Name: in.Name, Link: link})
+		v.Access = append(v.Access, Access{Kind: in.Protocol, Name: in.Name, Link: link})
 	}
 	awgs, err := s.Store.UserAWGs(ctx, u.ID)
 	if err != nil {
@@ -437,12 +437,27 @@ type InboundView struct {
 	ShortID     string `json:"short_id"`
 	Encryption  bool   `json:"encryption"`
 	Fingerprint string `json:"fingerprint"`
+	// Network — tcp (VLESS) или udp (Hysteria2): какой порт открыть.
+	Network string `json:"network"`
+	// Hysteria2: маскировка salamander, сайт для сканеров и отпечатки
+	// сертификата — pinSHA256 ссылки и ключ, который покажет VPN4Eva.
+	Obfs       bool   `json:"obfs,omitempty"`
+	Masquerade string `json:"masquerade,omitempty"`
+	CertSHA256 string `json:"cert_sha256,omitempty"`
+	KeySHA256  string `json:"key_sha256,omitempty"`
 }
 
 func inboundView(in inbound.Inbound) InboundView {
-	pbk, _ := in.Reality.PublicKey()
 	v := InboundView{ID: in.ID, NodeID: in.NodeID, Name: in.Name, Protocol: in.Protocol, Port: in.Port, Host: in.LinkHost, Enabled: in.Enabled,
-		Dest: in.Reality.Dest, PublicKey: pbk, Encryption: in.Reality.Encryption != nil, Fingerprint: in.Reality.Fingerprint}
+		Network: in.Network()}
+	if h := in.Hysteria; h != nil {
+		v.Obfs, v.Masquerade = h.ObfsPassword != "", h.Masquerade
+		v.CertSHA256, _ = h.PinSHA256()
+		v.KeySHA256, _ = h.KeyPinSHA256()
+		return v
+	}
+	pbk, _ := in.Reality.PublicKey()
+	v.Dest, v.PublicKey, v.Encryption, v.Fingerprint = in.Reality.Dest, pbk, in.Reality.Encryption != nil, in.Reality.Fingerprint
 	if len(in.Reality.ShortIDs) > 0 {
 		v.ShortID = in.Reality.ShortIDs[0]
 	}
@@ -469,12 +484,17 @@ func (s *Server) listInbounds(w http.ResponseWriter, r *http.Request) {
 
 type inboundInput struct {
 	// NodeID — сервер; пусто — сервер панели.
-	NodeID     string `json:"node_id"`
+	NodeID string `json:"node_id"`
+	// Protocol — vless (по умолчанию) или hysteria2.
+	Protocol   string `json:"protocol"`
 	Name       string `json:"name"`
 	Host       string `json:"host"`
 	Port       int    `json:"port"`
 	Dest       string `json:"dest"`
 	Encryption bool   `json:"encryption"`
+	// Obfs и Masquerade — для Hysteria2: salamander и сайт для сканеров.
+	Obfs       bool   `json:"obfs"`
+	Masquerade string `json:"masquerade"`
 }
 
 // applyResult — ответ на изменение инбаунда или AmneziaWG: запись в базе
@@ -511,6 +531,11 @@ func (s *Server) createInbound(w http.ResponseWriter, r *http.Request) {
 	if host == "" {
 		host = node.Address // адрес сервера по умолчанию
 	}
+	proto := strings.TrimSpace(in.Protocol)
+	if proto == "" {
+		proto = inbound.ProtocolVLESS
+	}
+	network := inbound.Inbound{Protocol: proto}.Network()
 	sys := s.systemOf(r.Context(), node)
 	if in.Port == 0 {
 		list, err := s.Store.Inbounds(r.Context(), node.ID)
@@ -518,20 +543,25 @@ func (s *Server) createInbound(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, err)
 			return
 		}
-		in.Port = inbound.NextPort(list, sys.tcpBusy)
+		in.Port = inbound.NextPort(list, network, s.udpBusyOn(r.Context(), node.ID, network, sys))
 	}
-	ib, err := inbound.NewVLESSReality(store.NewID(), node.ID, strings.TrimSpace(in.Name), in.Port, host, strings.TrimSpace(in.Dest))
+	var ib inbound.Inbound
+	switch proto {
+	case inbound.ProtocolVLESS:
+		ib, err = inbound.NewVLESSReality(store.NewID(), node.ID, strings.TrimSpace(in.Name), in.Port, host, strings.TrimSpace(in.Dest))
+		if err == nil && in.Encryption {
+			err = ib.EnableEncryption("native", "0rtt", 600, "")
+		}
+	case inbound.ProtocolHysteria2:
+		ib, err = inbound.NewHysteria2(store.NewID(), node.ID, strings.TrimSpace(in.Name), in.Port, host, in.Obfs, in.Masquerade)
+	default:
+		err = fmt.Errorf("протокол %q не поддерживается (vless или hysteria2)", proto)
+	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if in.Encryption {
-		if err := ib.EnableEncryption("native", "0rtt", 600, ""); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-	}
-	if err := s.portFree(r.Context(), node.ID, "tcp", ib.Port, "", sys); err != nil {
+	if err := s.portFree(r.Context(), node.ID, network, ib.Port, "", sys); err != nil {
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
@@ -542,35 +572,62 @@ func (s *Server) createInbound(w http.ResponseWriter, r *http.Request) {
 	s.applied(w, r, inboundView(ib), http.StatusCreated)
 }
 
-// portFree — порт не занят другим инбаундом узла (TCP) или интерфейсом
-// AmneziaWG (UDP) и, для TCP, не слушается другой программой (UDP
-// проверяет awg.NewOnNode). sys — занятое на сервере nodeID (systemOf).
-func (s *Server) portFree(ctx context.Context, nodeID, proto string, port int, except string, sys system) error {
-	if proto == "tcp" {
-		list, err := s.Store.Inbounds(ctx, nodeID)
-		if err != nil {
-			return err
+// portFree — порт не занят другим инбаундом узла с тем же транспортом,
+// для UDP — и интерфейсом AmneziaWG, и не слушается другой программой
+// (except — id проверяемого инбаунда или интерфейса). sys — занятое на
+// сервере nodeID (systemOf).
+func (s *Server) portFree(ctx context.Context, nodeID, network string, port int, except string, sys system) error {
+	list, err := s.Store.Inbounds(ctx, nodeID)
+	if err != nil {
+		return err
+	}
+	for _, in := range list {
+		if in.Network() == network && in.Port == port && in.ID != except {
+			return fmt.Errorf("%s-порт %d уже у подключения %q", strings.ToUpper(network), port, in.Name)
 		}
-		for _, in := range list {
-			if in.Port == port && in.ID != except {
-				return fmt.Errorf("порт %d уже у инбаунда %q", port, in.Name)
-			}
-		}
+	}
+	if network == "tcp" {
 		if sys.tcpBusy(port) {
 			return fmt.Errorf("порт %d занят другой программой (другой панелью или веб-сервером) — укажите другой или оставьте поле пустым, панель подберёт свободный", port)
 		}
 		return nil
 	}
-	list, err := s.Store.AWGInterfaces(ctx, nodeID)
+	awgs, err := s.Store.AWGInterfaces(ctx, nodeID)
 	if err != nil {
 		return err
 	}
-	for _, in := range list {
+	for _, in := range awgs {
 		if in.Port == port && in.ID != except {
 			return fmt.Errorf("UDP-порт %d уже у AmneziaWG %q", port, in.Name)
 		}
 	}
+	if sys.udpBusy(port) {
+		return fmt.Errorf("UDP-порт %d занят другой программой — укажите другой или оставьте поле пустым, панель подберёт свободный", port)
+	}
 	return nil
+}
+
+// udpBusyOn — занятость портов для выбора нового порта: для UDP к
+// программам сервера добавляются интерфейсы AmneziaWG и инбаунды Hysteria2
+// (выключенные тоже — их порт не должен достаться другому).
+func (s *Server) udpBusyOn(ctx context.Context, nodeID, network string, sys system) func(int) bool {
+	if network != "udp" {
+		return sys.tcpBusy
+	}
+	used := map[int]bool{}
+	if awgs, err := s.Store.AWGInterfaces(ctx, nodeID); err == nil {
+		for _, a := range awgs {
+			used[a.Port] = true
+		}
+	}
+	if list, err := s.Store.Inbounds(ctx, nodeID); err == nil {
+		for _, in := range list {
+			if in.Network() == "udp" {
+				used[in.Port] = true
+			}
+		}
+	}
+	return func(p int) bool { return used[p] || sys.udpBusy(p) }
 }
 
 type enabledInput struct {
@@ -699,7 +756,7 @@ func (s *Server) createAWG(w http.ResponseWriter, r *http.Request) {
 	sys := s.systemOf(ctx, node)
 	a, err := awg.NewOnNode(store.NewID(), node.ID, awg.Options{Name: strings.TrimSpace(in.Name), Host: host,
 		Port: in.Port, Subnet: strings.TrimSpace(in.Subnet), DNS: strings.TrimSpace(in.DNS),
-		System: awg.System{UDPBusy: sys.udpBusy, Nets: sys.nets}}, existing)
+		System: awg.System{UDPBusy: s.udpBusyOn(ctx, node.ID, "udp", sys), Nets: sys.nets}}, existing)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return

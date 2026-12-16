@@ -125,7 +125,7 @@ const usage = `Использование: eva-manager <команда>
   serve          запустить панель (по умолчанию)
   agent          агент: этот сервер под управлением панели на другом
                  (ключ — из панели, «Серверы» → «Добавить»)
-  inbound        инбаунды: add | list | del
+  inbound        инбаунды VLESS Reality и Hysteria2: add | list | del
   awg            AmneziaWG: add | list | del | enable | disable
   node           серверы с агентами: add | list | install | del
   user           пользователи: add | list | show | conf | del | enable | disable | reset-traffic

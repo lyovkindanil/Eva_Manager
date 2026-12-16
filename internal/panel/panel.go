@@ -24,7 +24,8 @@ const Tick = 30 * time.Second
 
 // XrayAPI — часть gRPC API Xray, нужная панели (интерфейс для тестов).
 type XrayAPI interface {
-	AddVLESSUser(ctx context.Context, tag, email, uuid string) error
+	// AddUser — secret: uuid VLESS или пароль Hysteria2 (тот же uuid).
+	AddUser(ctx context.Context, tag, protocol, email, secret string) error
 	RemoveUser(ctx context.Context, tag, email string) error
 	InboundUsers(ctx context.Context, tag string) ([]string, error)
 	UserTraffic(ctx context.Context, reset bool) (map[string]xray.Traffic, error)
@@ -215,7 +216,7 @@ func (p *Panel) syncInbound(ctx context.Context, in inbound.Inbound) error {
 		if slices.Contains(have, email) {
 			continue
 		}
-		if err := p.API.AddVLESSUser(ctx, tag, email, uuid); err != nil && !xray.IsUserExists(err) {
+		if err := p.API.AddUser(ctx, tag, in.Protocol, email, uuid); err != nil && !xray.IsUserExists(err) {
 			return err
 		}
 		p.log().Info("пользователь добавлен в ядро", "inbound", in.Name, "id", email)

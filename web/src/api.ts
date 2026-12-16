@@ -72,7 +72,7 @@ export type User = {
   created_at: string;
 };
 
-export type Access = { kind: "vless" | "awg"; name: string; link: string; awg?: string };
+export type Access = { kind: "vless" | "hysteria2" | "awg"; name: string; link: string; awg?: string };
 
 export type UserView = User & { access: Access[]; sub_url: string };
 
@@ -91,6 +91,12 @@ export type Inbound = {
   short_id: string;
   encryption: boolean;
   fingerprint: string;
+  network: "tcp" | "udp";
+  // Hysteria2
+  obfs?: boolean;
+  masquerade?: string;
+  cert_sha256?: string;
+  key_sha256?: string;
 };
 
 export type AWG = {
@@ -165,14 +171,22 @@ export const api = {
   awgConfURL: (id: string, awg: string) => `/api/users/${id}/awg/${awg}`,
 
   inbounds: () => get<Inbound[]>("/api/inbounds"),
-  createInbound: (p: { node_id?: string; name: string; host: string; port?: number; dest?: string; encryption?: boolean }) =>
-    call<ApplyResult<Inbound>>("POST", "/api/inbounds", p),
+  createInbound: (p: {
+    node_id?: string;
+    protocol?: "vless" | "hysteria2";
+    name: string;
+    host: string;
+    port?: number;
+    dest?: string;
+    encryption?: boolean;
+    obfs?: boolean;
+    masquerade?: string;
+  }) => call<ApplyResult<Inbound>>("POST", "/api/inbounds", p),
   patchInbound: (id: string, enabled: boolean) => call<ApplyResult<Inbound>>("PATCH", `/api/inbounds/${id}`, { enabled }),
   deleteInbound: (id: string) => call<ApplyResult<never>>("DELETE", `/api/inbounds/${id}`),
 
   awg: () => get<AWG[]>("/api/awg"),
-  createAWG: (p: { node_id?: string; name?: string; host: string; port?: number; subnet?: string; dns?: string }) =>
-    call<AWG>("POST", "/api/awg", p),
+  createAWG: (p: { node_id?: string; name?: string; host: string; port?: number; subnet?: string; dns?: string }) => call<AWG>("POST", "/api/awg", p),
   patchAWG: (id: string, enabled: boolean) => call<AWG>("PATCH", `/api/awg/${id}`, { enabled }),
   deleteAWG: (id: string) => call("DELETE", `/api/awg/${id}`),
 

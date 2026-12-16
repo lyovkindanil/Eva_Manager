@@ -14,6 +14,9 @@ func (in Inbound) ConfigFragment() (map[string]any, error) {
 	if err := in.Validate(); err != nil {
 		return nil, fmt.Errorf("инбаунд %q: %w", in.Name, err)
 	}
+	if in.Protocol == ProtocolHysteria2 {
+		return in.hysteriaFragment(), nil
+	}
 	r := in.Reality
 	return map[string]any{
 		"tag":      in.Tag(),

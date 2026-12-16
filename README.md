@@ -8,8 +8,9 @@
 для клиента [VPN4Eva](https://github.com/lyovkindanil/Vpn4Eva) и других
 клиентов с форматом v2rayN, ключи `vpn://` для приложения AmneziaVPN.
 
-> Статус: **этап 4 выполнен**. Есть VLESS Reality (с VLESS Encryption по
-> желанию) и AmneziaWG 2.0, пользователи с трафиком, лимитами и сроками,
+> Статус: **этап 4 выполнен, этап 5 начат**. Есть VLESS Reality (с VLESS
+> Encryption по желанию), Hysteria2 (с маскировкой salamander по желанию) и
+> AmneziaWG 2.0, пользователи с трафиком, лимитами и сроками,
 > подписки, веб-интерфейс со входом по паролю и QR-кодами, установка одной
 > командой и несколько серверов под одной панелью (агент на каждом).
 > План: [docs/plan.md](docs/plan.md).
@@ -70,7 +71,7 @@ ssh -L 8080:127.0.0.1:8080 root@ваш-сервер
 Использовать свободные порты?» и возьмёт следующие свободные (без вопроса —
 с `--yes`, свои — `--listen 127.0.0.1:8090 --sub-port 2097`). Порты и
 подсети подключений панель подбирает сама: VLESS — 443, а если он занят, 8443,
-2053, 2083…; AmneziaWG — 51820 или следующий свободный UDP-порт (wg-easy
+2053, 2083…; Hysteria2 — так же, но по UDP (UDP 443 не мешает VLESS на TCP 443); AmneziaWG — 51820 или следующий свободный UDP-порт (wg-easy
 тоже занимает 51820) и подсеть, не пересекающаяся с сетями системы. Порт,
 заданный вручную и занятый другой программой, панель не примет.
 
@@ -124,7 +125,7 @@ AmneziaWG в контейнере требует `cap_add: [NET_ADMIN]` и `/dev
 
 ## Первые шаги
 
-В веб-интерфейсе: «Подключения» → добавить VLESS Reality и (или)
+В веб-интерфейсе: «Подключения» → добавить VLESS Reality, Hysteria2 и (или)
 AmneziaWG, «Пользователи» → добавить пользователя. На странице пользователя —
 ссылка подписки, ссылки каждого подключения, файл `.conf` для AmneziaWG и
 QR-коды для телефона.
@@ -134,14 +135,15 @@ QR-коды для телефона.
 ```sh
 # в Docker — через docker compose exec eva-manager eva-manager …
 eva-manager inbound add --name NL-1 --host vpn.example.com   # VLESS Reality
+eva-manager inbound add --protocol hysteria2 --name NL-HY --host vpn.example.com --obfs  # Hysteria2, UDP 443
 eva-manager awg add --name "NL AWG" --host vpn.example.com     # AmneziaWG, UDP 51820 или свободный
 eva-manager apply                                              # применить сразу (иначе за 30 с)
 eva-manager user add --name danil --limit-gb 100 --days 30     # ссылки, vpn:// и подписка
 eva-manager user conf --name danil > danil.conf                # файл для AmneziaVPN / AmneziaWG
 ```
 
-На сервере откройте порты инбаундов (TCP), AmneziaWG (UDP) и подписок
-(TCP 2096).
+На сервере откройте порты инбаундов (VLESS — TCP, Hysteria2 — UDP),
+AmneziaWG (UDP) и подписок (TCP 2096).
 
 ## Сборка
 

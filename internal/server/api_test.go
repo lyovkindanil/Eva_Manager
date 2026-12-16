@@ -173,6 +173,26 @@ func TestResourcesAPI(t *testing.T) {
 		if code := b.json("POST", "/api/inbounds", map[string]any{"name": "NL-2", "host": "vpn.example.com", "port": 443}, nil); code != 409 {
 			t.Fatalf("занятый порт: %d", code)
 		}
+		// Hysteria2 — UDP: порт 443 свободен, хотя TCP 443 у VLESS.
+		var hy struct {
+			Item    InboundView
+			Applied bool
+		}
+		if code := b.json("POST", "/api/inbounds", map[string]any{"protocol": "hysteria2", "name": "HY-1", "host": "vpn.example.com", "port": 443, "obfs": true}, &hy); code != 201 || !hy.Applied {
+			t.Fatalf("hysteria2: %d %+v", code, hy)
+		}
+		if v := hy.Item; v.Protocol != "hysteria2" || v.Network != "udp" || !v.Obfs || len(v.CertSHA256) != 64 || v.KeySHA256 == "" {
+			t.Fatalf("hysteria2: %+v", v)
+		}
+		if code := b.json("POST", "/api/inbounds", map[string]any{"protocol": "hysteria2", "name": "HY-2", "host": "vpn.example.com", "port": 443}, nil); code != 409 {
+			t.Fatalf("занятый UDP-порт: %d", code)
+		}
+		if code, body := b.do("POST", "/api/awg", map[string]any{"host": "vpn.example.com", "port": 443}, true); code/100 != 4 || !strings.Contains(body, "443") {
+			t.Fatalf("AmneziaWG на порту Hysteria2: %d %s", code, body)
+		}
+		if code := b.json("POST", "/api/inbounds", map[string]any{"protocol": "trojan", "name": "T"}, nil); code != 400 {
+			t.Fatalf("неизвестный протокол: %d", code)
+		}
 		var awgv AWGView
 		if code := b.json("POST", "/api/awg", map[string]any{"host": "vpn.example.com"}, &awgv); code != 201 || awgv.Iface != "awg0" || awgv.Port != 51820 {
 			t.Fatalf("awg: %d %+v", code, awgv)
@@ -183,7 +203,11 @@ func TestResourcesAPI(t *testing.T) {
 		if code := b.json("POST", "/api/users", map[string]any{"name": "Даша", "traffic_limit": 10 << 30, "expires_at": expires}, &u); code != 201 {
 			t.Fatal(code)
 		}
-		if len(u.Access) != 2 || u.Access[0].Kind != "vless" || u.Access[1].Kind != "awg" || !strings.HasPrefix(u.SubURL, ts.URL+"/sub/") {
+		kinds := map[string]Access{}
+		for _, a := range u.Access {
+			kinds[a.Kind] = a
+		}
+		if len(u.Access) != 3 || kinds["vless"].Link == "" || kinds["hysteria2"].Link == "" || kinds["awg"].AWG == "" || !strings.HasPrefix(u.SubURL, ts.URL+"/sub/") {
 			t.Fatalf("%+v", u)
 		}
 		for _, a := range u.Access {
@@ -194,7 +218,7 @@ func TestResourcesAPI(t *testing.T) {
 		if code := b.json("POST", "/api/users", map[string]any{"name": "Даша"}, nil); code != 409 {
 			t.Fatalf("дубль имени: %d", code)
 		}
-		code, conf := b.do("GET", "/api/users/"+u.ID+"/awg/"+u.Access[1].AWG, nil, false)
+		code, conf := b.do("GET", "/api/users/"+u.ID+"/awg/"+kinds["awg"].AWG, nil, false)
 		if code != 200 || !strings.Contains(conf, "[Interface]") {
 			t.Fatalf("conf: %d %s", code, conf)
 		}

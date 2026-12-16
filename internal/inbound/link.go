@@ -7,7 +7,10 @@ import (
 	"strconv"
 )
 
-// Link — ссылка vless:// для пользователя с uuid и отображаемым именем
+// Link — ссылка для пользователя: vless:// или hysteria2:// (пароль
+// Hysteria2 — тот же uuid).
+//
+// Ссылка vless:// для пользователя с uuid и отображаемым именем
 // (подпись после #, например «Данил · NL-1»). Собирается из той же
 // типизированной модели, что и конфиг Xray, поэтому они не расходятся.
 //
@@ -24,6 +27,9 @@ func (in Inbound) Link(uuid, name string) (string, error) {
 	}
 	if in.LinkHost == "" {
 		return "", fmt.Errorf("инбаунд %q: не задан адрес для ссылки (link_host)", in.Name)
+	}
+	if in.Protocol == ProtocolHysteria2 {
+		return in.hysteriaLink(uuid, name)
 	}
 	r := in.Reality
 	pbk, err := r.PublicKey()

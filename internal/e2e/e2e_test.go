@@ -86,7 +86,7 @@ func TestLinkToConnection(t *testing.T) {
 	}
 	defer api.Close()
 	userID, uuid := store.NewID(), store.NewUUID()
-	if err := api.AddVLESSUser(ctx, in.Tag(), userID, uuid); err != nil {
+	if err := api.AddUser(ctx, in.Tag(), in.Protocol, userID, uuid); err != nil {
 		t.Fatalf("пользователь в ядро: %v", err)
 	}
 
@@ -272,4 +272,14 @@ func freePort(t *testing.T) int {
 	}
 	defer l.Close()
 	return l.Addr().(*net.TCPAddr).Port
+}
+
+func freeUDPPort(t *testing.T) int {
+	t.Helper()
+	l, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.LocalAddr().(*net.UDPAddr).Port
 }

@@ -27,7 +27,7 @@ func newFakeAPI() *fakeAPI {
 	return &fakeAPI{users: map[string]map[string]string{}, traffic: map[string]xray.Traffic{}}
 }
 
-func (f *fakeAPI) AddVLESSUser(_ context.Context, tag, email, uuid string) error {
+func (f *fakeAPI) AddUser(_ context.Context, tag, _, email, uuid string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.users[tag] == nil {

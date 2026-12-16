@@ -34,6 +34,9 @@ func inboundCmd(ctx context.Context, cfg *config.Config, args []string) error {
 		dest := fs.String("dest", "", "сайт маскировки «хост:443» (по умолчанию из проверенного списка)")
 		enc := fs.Bool("encryption", false, "включить VLESS Encryption (mlkem768x25519plus, native/0rtt/600s)")
 		on := fs.String("node", "", "сервер (eva-manager node list); по умолчанию сервер панели")
+		proto := fs.String("protocol", inbound.ProtocolVLESS, "протокол: vless (Reality) или hysteria2")
+		obfs := fs.Bool("obfs", false, "hysteria2: маскировка salamander (не похоже на QUIC)")
+		masq := fs.String("masquerade", "", "hysteria2: сайт для сканеров, например https://www.bing.com/")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -51,37 +54,63 @@ func inboundCmd(ctx context.Context, cfg *config.Config, args []string) error {
 		if err != nil {
 			return err
 		}
+		network := inbound.Inbound{Protocol: *proto}.Network()
 		busy := sysnet.TCPBusy
-		if !node.IsLocal { // занятое на другом сервере отсюда не видно
+		if network == "udp" {
+			awgs, err := st.AWGInterfaces(ctx, node.ID)
+			if err != nil {
+				return err
+			}
+			busy = func(p int) bool {
+				for _, a := range awgs {
+					if a.Port == p {
+						return true
+					}
+				}
+				return node.IsLocal && sysnet.UDPBusy(p)
+			}
+		} else if !node.IsLocal { // занятое на другом сервере отсюда не видно
 			busy = func(int) bool { return false }
 		}
 		if *port == 0 {
-			*port = inbound.NextPort(existing, busy)
+			*port = inbound.NextPort(existing, network, busy)
 		} else {
 			for _, e := range existing {
-				if e.Port == *port {
+				if e.Port == *port && e.Network() == network {
 					return fmt.Errorf("порт %d уже у инбаунда %q", *port, e.Name)
 				}
 			}
 			if busy(*port) {
-				return fmt.Errorf("порт %d занят другой программой (другой панелью или веб-сервером): укажите другой --port или не указывайте его", *port)
+				return fmt.Errorf("%s-порт %d занят (другой программой или AmneziaWG): укажите другой --port или не указывайте его", strings.ToUpper(network), *port)
 			}
 		}
-		in, err := inbound.NewVLESSReality(store.NewID(), node.ID, *name, *port, *host, *dest)
+		var in inbound.Inbound
+		switch *proto {
+		case inbound.ProtocolVLESS:
+			in, err = inbound.NewVLESSReality(store.NewID(), node.ID, *name, *port, *host, *dest)
+			if err == nil && *enc {
+				err = in.EnableEncryption("native", "0rtt", 600, "")
+			}
+		case inbound.ProtocolHysteria2:
+			in, err = inbound.NewHysteria2(store.NewID(), node.ID, *name, *port, *host, *obfs, *masq)
+		default:
+			err = fmt.Errorf("протокол %q не поддерживается (vless или hysteria2)", *proto)
+		}
 		if err != nil {
 			return err
-		}
-		if *enc {
-			if err := in.EnableEncryption("native", "0rtt", 600, ""); err != nil {
-				return err
-			}
 		}
 		if err := st.CreateInbound(ctx, in); err != nil {
 			return err
 		}
-		pbk, _ := in.Reality.PublicKey()
-		fmt.Printf("Инбаунд %q создан: %s:%d, маскировка %s\n", in.Name, in.LinkHost, in.Port, in.Reality.Dest)
-		fmt.Printf("  pbk %s\n  sid %s\n  encryption: %s\n", pbk, in.Reality.ShortIDs[0], encState(in))
+		if h := in.Hysteria; h != nil {
+			pin, _ := h.PinSHA256()
+			fmt.Printf("Инбаунд Hysteria2 %q создан: %s:%d/udp, %s\n", in.Name, in.LinkHost, in.Port, encState(in))
+			fmt.Printf("  pinSHA256 %s\n", pin)
+		} else {
+			pbk, _ := in.Reality.PublicKey()
+			fmt.Printf("Инбаунд %q создан: %s:%d, маскировка %s\n", in.Name, in.LinkHost, in.Port, in.Reality.Dest)
+			fmt.Printf("  pbk %s\n  sid %s\n  encryption: %s\n", pbk, in.Reality.ShortIDs[0], encState(in))
+		}
 		fmt.Println("Примените к работающему ядру: eva-manager apply")
 		return nil
 	case "list":
@@ -98,8 +127,12 @@ func inboundCmd(ctx context.Context, cfg *config.Config, args []string) error {
 			if !in.Enabled {
 				state = "ВЫКЛ"
 			}
-			fmt.Printf("%-4s %-12s порт %-6d маскировка %-28s хост %-24s %s\n",
-				state, in.Name, in.Port, in.Reality.Dest, in.LinkHost, encState(in))
+			what := "VLESS, маскировка " + in.Reality.Dest
+			if in.Hysteria != nil {
+				what = "Hysteria2 (udp)"
+			}
+			fmt.Printf("%-4s %-12s порт %-6d %-40s хост %-24s %s\n",
+				state, in.Name, in.Port, what, in.LinkHost, encState(in))
 		}
 		return nil
 	case "del":
@@ -122,6 +155,12 @@ func inboundCmd(ctx context.Context, cfg *config.Config, args []string) error {
 }
 
 func encState(in inbound.Inbound) string {
+	if h := in.Hysteria; h != nil {
+		if h.ObfsPassword != "" {
+			return "salamander"
+		}
+		return "без salamander"
+	}
 	if in.Reality.Encryption == nil {
 		return "encryption выключен"
 	}

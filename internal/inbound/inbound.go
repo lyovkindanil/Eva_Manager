@@ -51,7 +51,26 @@ type Inbound struct {
 	// ссылку построить нельзя — его заполняет тот, кто её строит.
 	LinkHost string
 	Enabled  bool
-	Reality  VLESSReality
+	// Reality — настройки VLESS (Protocol = vless).
+	Reality VLESSReality
+	// Hysteria — настройки Hysteria2 (Protocol = hysteria2).
+	Hysteria *Hysteria2 `json:",omitempty"`
+}
+
+// Network — транспорт порта инбаунда: tcp у VLESS, udp у Hysteria2.
+func (in Inbound) Network() string {
+	if in.Protocol == ProtocolHysteria2 {
+		return "udp"
+	}
+	return "tcp"
+}
+
+// Settings — типизированные настройки протокола (JSON в inbounds.settings).
+func (in Inbound) Settings() any {
+	if in.Protocol == ProtocolHysteria2 {
+		return in.Hysteria
+	}
+	return in.Reality
 }
 
 // Tag — тег инбаунда в конфиге Xray и в вызовах gRPC API.
@@ -155,13 +174,20 @@ var paddingRe = regexp.MustCompile(`^\d+-\d+-\d+(\.\d+-\d+-\d+)*$`)
 
 // Validate проверяет инбаунд перед сборкой конфига или ссылки.
 func (in Inbound) Validate() error {
-	r := in.Reality
-	if in.Protocol != ProtocolVLESS {
-		return fmt.Errorf("протокол %q не поддерживается (этап 1: %s)", in.Protocol, ProtocolVLESS)
-	}
 	if in.Port < 1 || in.Port > 65535 {
 		return fmt.Errorf("порт %d вне диапазона 1–65535", in.Port)
 	}
+	switch in.Protocol {
+	case ProtocolVLESS:
+	case ProtocolHysteria2:
+		if in.Hysteria == nil {
+			return fmt.Errorf("нет настроек Hysteria2")
+		}
+		return in.Hysteria.validate()
+	default:
+		return fmt.Errorf("протокол %q не поддерживается (%s или %s)", in.Protocol, ProtocolVLESS, ProtocolHysteria2)
+	}
+	r := in.Reality
 	host, port, err := net.SplitHostPort(r.Dest)
 	if err != nil || host == "" {
 		return fmt.Errorf("сайт маскировки %q: нужен формат «хост:порт»", r.Dest)
@@ -285,11 +311,14 @@ func (in Inbound) encryptionString() (string, error) {
 var AltPorts = []int{443, 8443, 2053, 2083, 2087, 9443}
 
 // NextPort — первый порт из AltPorts (потом 10443, 10444…), не занятый
-// инбаундами узла и, если busy не nil, другими программами.
-func NextPort(existing []Inbound, busy func(int) bool) int {
+// инбаундами узла с тем же транспортом (network: tcp или udp) и, если busy
+// не nil, другими программами.
+func NextPort(existing []Inbound, network string, busy func(int) bool) int {
 	used := map[int]bool{}
 	for _, in := range existing {
-		used[in.Port] = true
+		if in.Network() == network {
+			used[in.Port] = true
+		}
 	}
 	free := func(p int) bool { return !used[p] && (busy == nil || !busy(p)) }
 	for _, p := range AltPorts {

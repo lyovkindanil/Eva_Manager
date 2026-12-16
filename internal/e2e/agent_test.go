@@ -190,6 +190,47 @@ func TestAgent(t *testing.T) {
 		t.Errorf("сервер NL: трафик %d, порция %q", n.TrafficUsed, n.TrafficAck)
 	}
 
+	// Hysteria2 на том же сервере: тот же Xray агента, тот же учёт.
+	hy, err := inbound.NewHysteria2(store.NewID(), nl.ID, "NL-HY", freeUDPPort(t), nl.Address, true, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.CreateInbound(ctx, hy); err != nil {
+		t.Fatal(err)
+	}
+	if err := pn.ApplyConfig(ctx); err != nil {
+		t.Fatalf("применение NL-HY: %v", err)
+	}
+	hyLink, err := hy.Link(danil.UUID, danil.Name+" · "+hy.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hySocks := startHysteriaClient(t, ctx, xrayBin, hyLink)
+	viaHY := func() {
+		c := &http.Client{
+			Transport: &http.Transport{Proxy: http.ProxyURL(&url.URL{Scheme: "socks5", Host: hySocks})},
+			Timeout:   5 * time.Second,
+		}
+		if resp, err := c.Get("http://127.0.0.1:9/" + strings.Repeat("y", 2000)); err == nil {
+			resp.Body.Close()
+		}
+	}
+	before := used
+	for i := 0; i < 20 && used == before; i++ {
+		viaHY()
+		if err := pn.CollectOnce(ctx); err != nil {
+			t.Fatalf("сбор трафика: %v", err)
+		}
+		u, _ := st.UserByID(ctx, danil.ID)
+		used = u.TrafficUsed
+		if used == before {
+			time.Sleep(300 * time.Millisecond)
+		}
+	}
+	if used == before {
+		t.Fatal("трафик Hysteria2 с сервера NL не дошёл до панели")
+	}
+
 	// Состояние на диске агента: без панели сервер знает пользователей.
 	var saved node.State
 	b, err := os.ReadFile(filepath.Join(agentDir, "agent-state.json"))
@@ -219,13 +260,18 @@ func TestAgent(t *testing.T) {
 		if err := pn.ApplyConfig(ctx); err != nil {
 			t.Fatalf("применение NL-PQ: %v", err)
 		}
-		for _, ib := range []inbound.Inbound{in, enc} {
+		for _, ib := range []inbound.Inbound{in, enc, hy} {
 			link, err := ib.Link(danil.UUID, "VPN4Eva · "+ib.Name)
 			if err != nil {
 				t.Fatal(err)
 			}
 			before, _ := st.UserByID(ctx, danil.ID)
-			prof, _ := json.Marshal(map[string]string{"server": link})
+			profile := map[string]string{"server": link}
+			if ib.Hysteria != nil {
+				// Отпечаток, который приложение запоминает при первом подключении.
+				profile["cert_pin"], _ = ib.Hysteria.KeyPinSHA256()
+			}
+			prof, _ := json.Marshal(profile)
 			profPath := filepath.Join(t.TempDir(), "profile.json")
 			if err := os.WriteFile(profPath, prof, 0o600); err != nil {
 				t.Fatal(err)
