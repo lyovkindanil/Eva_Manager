@@ -57,6 +57,10 @@ ENV EVA_DATA_DIR=/var/lib/eva-manager \
 USER eva
 VOLUME /var/lib/eva-manager
 EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=5s CMD wget -qO- http://127.0.0.1:8080/api/health >/dev/null || exit 1
+# Агент (команда agent) слушает EVA_AGENT_LISTEN, по умолчанию 7443.
+EXPOSE 7443
+HEALTHCHECK --interval=30s --timeout=5s CMD ["eva-manager", "healthcheck"]
 ENTRYPOINT ["eva-manager"]
+# serve — панель; agent — агент под управлением панели на другом сервере
+# (EVA_AGENT_KEY — ключ из панели).
 CMD ["serve"]

@@ -8,10 +8,11 @@
 для клиента [VPN4Eva](https://github.com/lyovkindanil/Vpn4Eva) и других
 клиентов с форматом v2rayN, ключи `vpn://` для приложения AmneziaVPN.
 
-> Статус: **этап 3 выполнен**. Есть VLESS Reality (с VLESS Encryption по
+> Статус: **этап 4 выполнен**. Есть VLESS Reality (с VLESS Encryption по
 > желанию) и AmneziaWG 2.0, пользователи с трафиком, лимитами и сроками,
 > подписки, веб-интерфейс со входом по паролю и QR-кодами, установка одной
-> командой. План: [docs/plan.md](docs/plan.md).
+> командой и несколько серверов под одной панелью (агент на каждом).
+> План: [docs/plan.md](docs/plan.md).
 
 Главное отличие от 3x-ui — надёжность: конфиг Xray и ссылки строятся из
 одной модели, каждая ссылка в CI проверяется парсером VPN4Eva и настоящим
@@ -24,8 +25,11 @@
                     ├─ веб-интерфейс (React, встроен)
                     ├─ SQLite или PostgreSQL
                     ├─ xray (дочерний процесс) ◀──gRPC 127.0.0.1──
-                    └─ eva-manager awg-run на интерфейс ◀──UAPI-сокет──
-                         (amneziawg-go: awg0, NAT)
+                    ├─ eva-manager awg-run на интерфейс ◀──UAPI-сокет──
+                    │    (amneziawg-go: awg0, NAT)
+                    └─ HTTPS, mTLS ──▶ eva-manager agent (другие серверы)
+                                         ├─ xray
+                                         └─ eva-manager awg-run
 ```
 
 Подробнее: [docs/architecture.md](docs/architecture.md).
@@ -69,6 +73,37 @@ ssh -L 8080:127.0.0.1:8080 root@ваш-сервер
 2053, 2083…; AmneziaWG — 51820 или следующий свободный UDP-порт (wg-easy
 тоже занимает 51820) и подсеть, не пересекающаяся с сетями системы. Порт,
 заданный вручную и занятый другой программой, панель не примет.
+
+## Несколько серверов
+
+Панель стоит на одном сервере, на остальные ставится агент — тот же
+бинарник в режиме `eva-manager agent`. В панели: «Серверы» → «Добавить
+сервер» (название, IP или домен) — панель покажет команду установки с
+ключом:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/lyovkindanil/Eva_Manager/main/install.sh | sudo sh -s -- --agent eva1_…
+```
+
+или Docker:
+
+```sh
+docker run -d --name eva-agent --restart unless-stopped --network host --cap-add NET_ADMIN \
+  --device /dev/net/tun -v eva-agent:/var/lib/eva-manager -e EVA_AGENT_KEY=eva1_… \
+  ghcr.io/lyovkindanil/eva-manager:latest agent
+```
+
+(есть и `docker-compose.agent.yml`). Откройте порт агента 7443/tcp для
+адреса панели — через полминуты сервер станет «В сети». Дальше подключения
+на нём создаются на вкладке «Подключения» (выбор сервера), пользователи
+получают доступ ко всем серверам, подписка содержит ссылки на каждый, трафик
+со всех серверов складывается в общий счётчик пользователя.
+
+Агент хранит последнее состояние на диске: если панель недоступна, сервер
+продолжает пускать тех же пользователей. Ключ подключения — пропуск
+к серверу: панель и агент проверяют ключи друг друга (mTLS с закреплёнными
+ключами), чужая панель агентом не управляет. Утёк ключ — «Новый ключ» и
+переустановка агента. Из консоли: `eva-manager node add | list | install | del`.
 
 ## Запуск в Docker
 
@@ -149,6 +184,9 @@ sudo -E env "PATH=$PATH" go test -run 'TestRun$|TestAWGServer' ./internal/awg/ .
 | `EVA_SUB_URL` | — | Внешний адрес подписок для ссылок, например `https://vpn.example.com:2096` |
 | `EVA_AWG_SOCKET_DIR` | `/var/run/amneziawg` | UAPI-сокеты интерфейсов AmneziaWG (там их видит `awg show`) |
 | `EVA_TOKEN` | из `$EVA_DATA_DIR/admin.token` | Токен администратора для `eva-manager apply` |
+| `EVA_MODE` | `serve` | Команда без аргументов: `agent` — агент (так его запускает служба) |
+| `EVA_AGENT_KEY` | из `$EVA_DATA_DIR/agent.key` | Агент: ключ подключения `eva1_…` из панели (запоминается в `agent.key`) |
+| `EVA_AGENT_LISTEN` | `0.0.0.0:7443` | Агент: адрес, на котором он ждёт панель |
 
 Вход в веб-интерфейс — по имени и паролю (argon2id), сессия 14 дней в
 cookie `HttpOnly`, `SameSite=Strict`; после 5 неудачных попыток за 5 минут
@@ -160,7 +198,7 @@ cookie `HttpOnly`, `SameSite=Strict`; после 5 неудачных попыт
 лучше держать на 127.0.0.1, а наружу открывать только подписки
 (`EVA_SUB_LISTEN`).
 
-Команды: `eva-manager serve` (по умолчанию), `inbound`, `awg`, `user`,
+Команды: `eva-manager serve` (по умолчанию), `agent`, `node`, `inbound`, `awg`, `user`,
 `apply`, `admin passwd`, `token`, `migrate`, `xray-config`, `version` — `eva-manager help`.
 
 ## Лицензия

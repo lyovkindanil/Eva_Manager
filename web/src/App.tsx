@@ -3,6 +3,7 @@ import { api, Unauthorized, type Me } from "./api";
 import { Connections } from "./pages/Connections";
 import { LoginForm, SetupForm } from "./pages/Auth";
 import { Overview } from "./pages/Overview";
+import { Servers } from "./pages/Servers";
 import { SettingsPage } from "./pages/Settings";
 import { UserDetail } from "./pages/UserDetail";
 import { Users } from "./pages/Users";
@@ -16,6 +17,7 @@ const nav = [
   { path: "", title: "Обзор" },
   { path: "users", title: "Пользователи" },
   { path: "connections", title: "Подключения" },
+  { path: "servers", title: "Серверы" },
   { path: "settings", title: "Настройки" },
 ];
 
@@ -54,6 +56,7 @@ export function App() {
     if (section === "users" && route[1]) page = <UserDetail id={route[1]} />;
     else if (section === "users") page = <Users />;
     else if (section === "connections") page = <Connections />;
+    else if (section === "servers") page = <Servers />;
     else if (section === "settings")
       page = (
         <SettingsPage

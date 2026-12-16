@@ -15,6 +15,8 @@ import (
 	"github.com/lyovkindanil/Eva_Manager/internal/awg"
 	"github.com/lyovkindanil/Eva_Manager/internal/buildinfo"
 	"github.com/lyovkindanil/Eva_Manager/internal/db"
+	"github.com/lyovkindanil/Eva_Manager/internal/node"
+	"github.com/lyovkindanil/Eva_Manager/internal/panel"
 	"github.com/lyovkindanil/Eva_Manager/internal/store"
 	"github.com/lyovkindanil/Eva_Manager/internal/web"
 	"github.com/lyovkindanil/Eva_Manager/internal/xray"
@@ -52,6 +54,10 @@ type Server struct {
 	SubURL string
 	// SubListen — EVA_SUB_LISTEN: порт подписок для адреса по умолчанию.
 	SubListen string
+	// Remotes — агенты других серверов; nil — только этот сервер.
+	Remotes *panel.Remotes
+	// PanelPin — отпечаток ключа панели: входит в ключи агентов.
+	PanelPin node.Pin
 	// AWG — состояние процессов AmneziaWG; nil — недоступно.
 	AWG func() []awg.Status
 	// Web — файлы интерфейса; по умолчанию встроенные.
@@ -117,8 +123,9 @@ type Status struct {
 	Database DBStatus   `json:"database"`
 	Xray     XrayStatus `json:"xray"`
 	// AWG — интерфейсы AmneziaWG: работает ли процесс и что мешает.
-	AWG   []awg.Status `json:"awg"`
-	Nodes []store.Node `json:"nodes"`
+	AWG []awg.Status `json:"awg"`
+	// Nodes — все серверы: этот и серверы с агентами.
+	Nodes []NodeView `json:"nodes"`
 }
 
 type DBStatus struct {
@@ -152,13 +159,27 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	st := Status{
 		Version:  buildinfo.Version,
 		Database: DBStatus{Dialect: string(s.DB.Dialect), Schema: schema},
-		Nodes:    nodes,
+		Nodes:    []NodeView{},
 		AWG:      []awg.Status{},
+		Xray:     s.xrayStatus(ctx),
 	}
 	if s.AWG != nil {
 		st.AWG = s.AWG()
 	}
-	x := &st.Xray
+	for _, n := range nodes {
+		v, err := s.nodeView(ctx, n)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		st.Nodes = append(st.Nodes, v)
+	}
+	writeJSON(w, http.StatusOK, st)
+}
+
+// xrayStatus — Xray этого сервера.
+func (s *Server) xrayStatus(ctx context.Context) XrayStatus {
+	var x XrayStatus
 	x.Installed = s.Xray.Version != ""
 	x.Version = s.Xray.Version
 	if s.Xray.Process != nil {
@@ -177,7 +198,7 @@ func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 			x.Problem = "Xray запущен, но gRPC API не отвечает"
 		}
 	}
-	writeJSON(w, http.StatusOK, st)
+	return x
 }
 
 func (s *Server) xrayLogs(w http.ResponseWriter, r *http.Request) {

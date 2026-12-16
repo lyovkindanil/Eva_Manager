@@ -107,9 +107,10 @@ func queryIDs(ctx context.Context, tx *db.Tx, query string, args ...any) ([]stri
 	return out, rows.Err()
 }
 
-// addUserPeers — пиры нового пользователя на всех интерфейсах узла.
+// addUserPeers — пиры нового пользователя на всех интерфейсах узла
+// (пустой nodeID — всех серверов).
 func addUserPeers(ctx context.Context, tx *db.Tx, nodeID, userID string, now int64) error {
-	ifs, err := scanAWGs(tx.Query(ctx, `SELECT `+awgCols+` FROM awg_interfaces WHERE node_id = ? ORDER BY created_at, id`, nodeID))
+	ifs, err := scanAWGs(tx.Query(ctx, `SELECT `+awgCols+` FROM awg_interfaces WHERE (? = '' OR node_id = ?) ORDER BY created_at, id`, nodeID, nodeID))
 	if err != nil {
 		return err
 	}

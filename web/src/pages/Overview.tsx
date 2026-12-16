@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, type AWGStatus, type Status, type XrayStatus } from "../api";
-import { dbName, duration } from "../format";
+import { bytes, dbName, duration } from "../format";
 
 export function Overview() {
   const [status, setStatus] = useState<Status | null>(null);
@@ -42,15 +42,25 @@ export function Overview() {
               <span className="muted">Eva Manager</span>
             </div>
           </div>
-          <h2>Узлы</h2>
+          <h2>
+            <a href="#/servers">Серверы</a>
+          </h2>
           <div className="card list">
-            {status.nodes.map((n) => (
-              <div className="row" key={n.id}>
-                <span className={`dot ${n.is_local && status.xray.running ? "on" : "off"}`} />
-                <span className="grow">{n.name}</span>
-                <span className="muted">{n.is_local ? "локальный" : n.address}</span>
-              </div>
-            ))}
+            {status.nodes.map((n) => {
+              const ok = n.is_local ? status.xray.running : n.online && !n.apply_error;
+              return (
+                <div className="row" key={n.id}>
+                  <span className={`dot ${ok ? "on" : "off"}`} />
+                  <span className="grow">
+                    {n.name}
+                    {(n.error || n.apply_error) && <span className="problem block small-text">{n.error || n.apply_error}</span>}
+                  </span>
+                  <span className="muted">
+                    {n.is_local ? "сервер панели" : n.online ? n.address : `${n.address} · нет связи`} · {bytes(n.traffic_used)}
+                  </span>
+                </div>
+              );
+            })}
           </div>
           <XrayLogs />
         </>

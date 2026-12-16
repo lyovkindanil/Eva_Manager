@@ -34,7 +34,7 @@ func (p *Panel) PushAWG(ctx context.Context, id string) error {
 	if !ok {
 		return nil
 	}
-	peers, err := p.Store.ActiveAWGPeers(ctx, id)
+	peers, err := p.src().ActiveAWGPeers(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -50,7 +50,7 @@ func (p *Panel) PushAWG(ctx context.Context, id string) error {
 }
 
 func (p *Panel) awgByID(ctx context.Context, id string) (*awg.Interface, error) {
-	ifs, err := p.Store.AWGInterfaces(ctx, p.NodeID)
+	ifs, err := p.src().AWGInterfaces(ctx, p.NodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +66,7 @@ func (p *Panel) awgByID(ctx context.Context, id string) (*awg.Interface, error) 
 // пользователям: недостающие добавляются, лишние убираются, у остальных
 // сессии не рвутся.
 func (p *Panel) syncAWG(ctx context.Context) error {
-	ifs, err := p.Store.AWGInterfaces(ctx, p.NodeID)
+	ifs, err := p.src().AWGInterfaces(ctx, p.NodeID)
 	if err != nil {
 		return err
 	}
@@ -93,7 +93,7 @@ func (p *Panel) syncAWGPeers(ctx context.Context, in awg.Interface) error {
 	if err != nil {
 		return err
 	}
-	peers, err := p.Store.ActiveAWGPeers(ctx, in.ID)
+	peers, err := p.src().ActiveAWGPeers(ctx, in.ID)
 	if err != nil {
 		return err
 	}
@@ -136,7 +136,7 @@ func (p *Panel) syncAWGPeers(ctx context.Context, in awg.Interface) error {
 
 // collectAWG — приращения трафика пиров с прошлого тика, по пользователям.
 func (p *Panel) collectAWG(ctx context.Context, into map[string]xray.Traffic) error {
-	ifs, err := p.Store.AWGInterfaces(ctx, p.NodeID)
+	ifs, err := p.src().AWGInterfaces(ctx, p.NodeID)
 	if err != nil {
 		return err
 	}
@@ -156,7 +156,7 @@ func (p *Panel) collectAWG(ctx context.Context, into map[string]xray.Traffic) er
 			errs = append(errs, fmt.Errorf("AmneziaWG %s: %w", in.Iface, err))
 			continue
 		}
-		users, err := p.Store.AWGPeerUsers(ctx, in.ID)
+		users, err := p.src().AWGPeerUsers(ctx, in.ID)
 		if err != nil {
 			return err
 		}

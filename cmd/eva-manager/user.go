@@ -18,7 +18,7 @@ func userCmd(ctx context.Context, cfg *config.Config, args []string) error {
 	if len(args) == 0 {
 		return errors.New("нужна подкоманда: add | list | show | conf | del | enable | disable | reset-traffic\n" + usage)
 	}
-	st, node, closeDB, err := openStore(ctx, cfg)
+	st, _, closeDB, err := openStore(ctx, cfg)
 	if err != nil {
 		return err
 	}
@@ -40,7 +40,7 @@ func userCmd(ctx context.Context, cfg *config.Config, args []string) error {
 		if *days > 0 {
 			expires = time.Now().Add(time.Duration(*days) * 24 * time.Hour)
 		}
-		u, err := st.CreateUser(ctx, node.ID, *name, *note, int64(*limitGB*(1<<30)), expires)
+		u, err := st.CreateUser(ctx, "", *name, *note, int64(*limitGB*(1<<30)), expires)
 		if err != nil {
 			return err
 		}

@@ -22,6 +22,13 @@ func TCPBusy(port int) bool { return busy("tcp", port) }
 // UDPBusy — UDP-порт занят.
 func UDPBusy(port int) bool { return busy("udp", port) }
 
+// Ports — занятые порты proto ("tcp" — слушающие, "udp" — все) из
+// /proc/net; без /proc — пусто.
+func Ports(proto string) map[int]bool {
+	ports, _ := procPorts(proto)
+	return ports
+}
+
 func busy(proto string, port int) bool {
 	if ports, ok := procPorts(proto); ok {
 		return ports[port]

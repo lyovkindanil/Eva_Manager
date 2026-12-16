@@ -35,8 +35,16 @@ func awgCmd(ctx context.Context, cfg *config.Config, args []string) error {
 		port := fs.Int("port", 0, "UDP-порт (по умолчанию первый свободный от 51820)")
 		subnet := fs.String("subnet", "", "подсеть клиентов (по умолчанию первая свободная из 10.8.0.0/24, 10.9.0.0/24…)")
 		dns := fs.String("dns", awg.DefaultDNS, "DNS для клиентов")
+		on := fs.String("node", "", "сервер (eva-manager node list); по умолчанию сервер панели")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
+		}
+		node, err := nodeByName(ctx, st, *on)
+		if err != nil {
+			return err
+		}
+		if *host == "" {
+			*host = node.Address
 		}
 		if *host == "" {
 			return errors.New("нужен --host")
@@ -45,9 +53,13 @@ func awgCmd(ctx context.Context, cfg *config.Config, args []string) error {
 		if err != nil {
 			return err
 		}
+		sys := awg.System{}
+		if node.IsLocal { // занятое на другом сервере отсюда не видно
+			sys = awg.System{UDPBusy: sysnet.UDPBusy, Nets: sysnet.Networks()}
+		}
 		in, err := awg.NewOnNode(store.NewID(), node.ID, awg.Options{
 			Name: *name, Iface: *iface, Host: *host, Subnet: *subnet, DNS: *dns, Port: *port,
-			System: awg.System{UDPBusy: sysnet.UDPBusy, Nets: sysnet.Networks()}}, existing)
+			System: sys}, existing)
 		if err != nil {
 			return err
 		}

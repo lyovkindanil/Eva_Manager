@@ -1,13 +1,16 @@
 name: Выпуск
 
 # Тег v1.2.3 → выпуск на GitHub с архивами для amd64 и arm64 (панель,
-# Xray, systemd-юнит, install.sh) и checksums.txt — их ставит install.sh.
+# Xray, systemd-юнит, install.sh) и checksums.txt — их ставит install.sh,
+# и Docker-образ ghcr.io/lyovkindanil/eva-manager (теги 1.2.3 и latest) —
+# его запускает команда установки агента в Docker.
 on:
   push:
     tags: ["v*"]
 
 permissions:
   contents: write
+  packages: write
 
 jobs:
   release:
@@ -38,3 +41,33 @@ jobs:
           pre=
           case "$GITHUB_REF_NAME" in *-*) pre=--prerelease ;; esac
           gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes $pre
+
+  image:
+    name: Docker-образ
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Теги
+        id: tags
+        run: |
+          v=${GITHUB_REF_NAME#v}
+          img=ghcr.io/lyovkindanil/eva-manager
+          tags="$img:$v"
+          # Предварительные выпуски (1.2.3-rc1) не становятся latest.
+          case "$v" in *-*) ;; *) tags="$tags,$img:latest" ;; esac
+          echo "version=$v" >>"$GITHUB_OUTPUT"
+          echo "tags=$tags" >>"$GITHUB_OUTPUT"
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          build-args: VERSION=${{ steps.tags.outputs.version }}
+          tags: ${{ steps.tags.outputs.tags }}
