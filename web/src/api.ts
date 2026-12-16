@@ -19,9 +19,15 @@ export type Node = {
   agent_version?: string;
   xray?: XrayStatus;
   awg: AWGStatus[];
+  // Сертификаты Let's Encrypt инбаундов сервера.
+  certs: CertStatus[];
   inbounds: number;
   awg_count: number;
 };
+
+// Сертификат Let's Encrypt домена: выпущен (not_after) или ошибка и время
+// следующей попытки.
+export type CertStatus = { domain: string; not_after?: string; error?: string; retry?: string };
 
 // Как поставить агента: ключ и готовые команды.
 export type Install = { key: string; port: number; script: string; docker: string };
@@ -95,8 +101,14 @@ export type Inbound = {
   // Hysteria2
   obfs?: boolean;
   masquerade?: string;
+  // Hysteria2 и VLESS TLS: самоподписанный сертификат (отпечатки) или Let's Encrypt.
   cert_sha256?: string;
   key_sha256?: string;
+  acme?: boolean;
+  // VLESS TLS
+  transport?: "tcp" | "ws" | "grpc";
+  path?: string;
+  service_name?: string;
 };
 
 export type AWG = {
@@ -181,7 +193,7 @@ export const api = {
   inbounds: () => get<Inbound[]>("/api/inbounds"),
   createInbound: (p: {
     node_id?: string;
-    protocol?: "vless" | "hysteria2";
+    protocol?: "vless" | "vless-tls" | "hysteria2";
     name: string;
     host: string;
     port?: number;
@@ -189,6 +201,8 @@ export const api = {
     encryption?: boolean;
     obfs?: boolean;
     masquerade?: string;
+    acme?: boolean;
+    transport?: "tcp" | "ws" | "grpc";
   }) => call<ApplyResult<Inbound>>("POST", "/api/inbounds", p),
   patchInbound: (id: string, enabled: boolean) => call<ApplyResult<Inbound>>("PATCH", `/api/inbounds/${id}`, { enabled }),
   deleteInbound: (id: string) => call<ApplyResult<never>>("DELETE", `/api/inbounds/${id}`),

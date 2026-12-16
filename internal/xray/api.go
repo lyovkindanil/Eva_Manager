@@ -175,6 +175,11 @@ func IsUserExists(err error) bool {
 }
 
 // IsUserNotFound — Xray ответил «пользователя нет»: удалять нечего.
+// IsHandlerNotFound — в ядре нет инбаунда с таким тегом.
+func IsHandlerNotFound(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "handler not found")
+}
+
 func IsUserNotFound(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "not found")
 }

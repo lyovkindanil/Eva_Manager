@@ -133,6 +133,7 @@ export function UserDetail({ id }: { id: string }) {
 
 const KIND_TITLE: Record<string, string> = {
   vless: "VLESS Reality",
+  "vless-tls": "VLESS TLS",
   hysteria2: "Hysteria2",
   awg: "AmneziaWG",
   wireguard: "WireGuard",

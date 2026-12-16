@@ -81,6 +81,10 @@ type Panel struct {
 
 	awgMu   sync.Mutex
 	awgSeen map[string]*awgCounters
+	// applyMu — сборка и применение конфига по одному: иначе конфиг,
+	// собранный раньше (например, до выпуска сертификата), мог бы лечь
+	// поверх свежего.
+	applyMu sync.Mutex
 }
 
 func (p *Panel) src() Source {
@@ -130,6 +134,8 @@ func (p *Panel) ApplyLocal(ctx context.Context) error {
 	if p.Core == nil {
 		return p.syncAWG(ctx)
 	}
+	p.applyMu.Lock()
+	defer p.applyMu.Unlock()
 	inbounds, err := p.src().Inbounds(ctx, p.NodeID)
 	if err != nil {
 		return err
@@ -264,6 +270,11 @@ func (p *Panel) syncInbound(ctx context.Context, in inbound.Inbound) error {
 	}
 	tag := in.Tag()
 	have, err := p.API.InboundUsers(ctx, tag)
+	if err != nil && in.ACMEDomain() != "" && xray.IsHandlerNotFound(err) {
+		// Сертификат только что выпущен, конфиг с инбаундом вот-вот
+		// применится (acme.Manager.Run) — тогда и сверим.
+		return nil
+	}
 	if err != nil {
 		return err
 	}

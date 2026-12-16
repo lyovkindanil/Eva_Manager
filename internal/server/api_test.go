@@ -190,6 +190,21 @@ func TestResourcesAPI(t *testing.T) {
 		if code, body := b.do("POST", "/api/awg", map[string]any{"host": "vpn.example.com", "port": 443}, true); code/100 != 4 || !strings.Contains(body, "443") {
 			t.Fatalf("AmneziaWG на порту Hysteria2: %d %s", code, body)
 		}
+		// VLESS TLS: TCP, рядом с VLESS Reality на 443 — следующий порт;
+		// Let's Encrypt — только на домен.
+		var vt struct {
+			Item    InboundView
+			Applied bool
+		}
+		if code := b.json("POST", "/api/inbounds", map[string]any{"protocol": "vless-tls", "transport": "grpc", "acme": true, "name": "NL-GRPC", "host": "vpn.example.com"}, &vt); code != 201 {
+			t.Fatalf("vless-tls: %d %+v", code, vt)
+		}
+		if v := vt.Item; v.Protocol != "vless-tls" || v.Transport != "grpc" || v.ServiceName == "" || !v.ACME || v.Port == 443 || v.CertSHA256 != "" {
+			t.Fatalf("vless-tls: %+v", v)
+		}
+		if code, body := b.do("POST", "/api/inbounds", map[string]any{"protocol": "vless-tls", "acme": true, "name": "IP", "host": "203.0.113.7"}, true); code != 400 || !strings.Contains(body, "домен") {
+			t.Fatalf("Let's Encrypt на IP: %d %s", code, body)
+		}
 		if code := b.json("POST", "/api/inbounds", map[string]any{"protocol": "trojan", "name": "T"}, nil); code != 400 {
 			t.Fatalf("неизвестный протокол: %d", code)
 		}
@@ -211,7 +226,7 @@ func TestResourcesAPI(t *testing.T) {
 		for _, a := range u.Access {
 			kinds[a.Kind] = a
 		}
-		if len(u.Access) != 4 || kinds["vless"].Link == "" || kinds["hysteria2"].Link == "" || kinds["awg"].AWG == "" ||
+		if len(u.Access) != 5 || kinds["vless"].Link == "" || kinds["vless-tls"].Link == "" || kinds["hysteria2"].Link == "" || kinds["awg"].AWG == "" ||
 			!strings.HasPrefix(kinds["wireguard"].Link, "wireguard://") || !strings.HasPrefix(u.SubURL, ts.URL+"/sub/") {
 			t.Fatalf("%+v", u)
 		}

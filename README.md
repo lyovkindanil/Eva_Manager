@@ -8,9 +8,11 @@
 для клиента [VPN4Eva](https://github.com/lyovkindanil/Vpn4Eva) и других
 клиентов с форматом v2rayN, ключи `vpn://` для приложения AmneziaVPN.
 
-> Статус: **этап 4 выполнен, этап 5 начат**. Есть VLESS Reality (с VLESS
-> Encryption по желанию), Hysteria2 (с маскировкой salamander по желанию) и
-> AmneziaWG 2.0, пользователи с трафиком, лимитами и сроками,
+> Статус: **этап 5 выполнен**. Есть VLESS Reality (с VLESS
+> Encryption по желанию), VLESS TLS (TCP Vision, WebSocket, gRPC),
+> Hysteria2 (с маскировкой salamander по желанию), AmneziaWG 2.0 и обычный
+> WireGuard; сертификаты Let's Encrypt для домена; дополнительный конфиг
+> Xray для опытных; пользователи с трафиком, лимитами и сроками,
 > подписки, веб-интерфейс со входом по паролю и QR-кодами, установка одной
 > командой и несколько серверов под одной панелью (агент на каждом).
 > План: [docs/plan.md](docs/plan.md).
@@ -136,6 +138,8 @@ QR-коды для телефона.
 # в Docker — через docker compose exec eva-manager eva-manager …
 eva-manager inbound add --name NL-1 --host vpn.example.com   # VLESS Reality
 eva-manager inbound add --protocol hysteria2 --name NL-HY --host vpn.example.com --obfs  # Hysteria2, UDP 443
+eva-manager inbound add --protocol vless-tls --transport ws --acme --name NL-WS --host vpn.example.com  # VLESS TLS, Let's Encrypt
+eva-manager awg add --plain --name WG --host vpn.example.com  # обычный WireGuard
 eva-manager awg add --name "NL AWG" --host vpn.example.com     # AmneziaWG, UDP 51820 или свободный
 eva-manager apply                                              # применить сразу (иначе за 30 с)
 eva-manager user add --name danil --limit-gb 100 --days 30     # ссылки, vpn:// и подписка
@@ -143,7 +147,9 @@ eva-manager user conf --name danil > danil.conf                # файл для
 ```
 
 На сервере откройте порты инбаундов (VLESS — TCP, Hysteria2 — UDP),
-AmneziaWG (UDP) и подписок (TCP 2096).
+AmneziaWG и WireGuard (UDP), подписок (TCP 2096), а для сертификатов
+Let's Encrypt — TCP 80 (на нём сервер проходит проверку домена; A-запись
+домена должна указывать на этот сервер).
 
 ## Сборка
 
@@ -189,6 +195,9 @@ sudo -E env "PATH=$PATH" go test -run 'TestRun$|TestAWGServer' ./internal/awg/ .
 | `EVA_MODE` | `serve` | Команда без аргументов: `agent` — агент (так его запускает служба) |
 | `EVA_AGENT_KEY` | из `$EVA_DATA_DIR/agent.key` | Агент: ключ подключения `eva1_…` из панели (запоминается в `agent.key`) |
 | `EVA_AGENT_LISTEN` | `0.0.0.0:7443` | Агент: адрес, на котором он ждёт панель |
+| `EVA_ACME_DIR` | Let's Encrypt | Другой центр сертификатов ACME, например staging Let's Encrypt |
+| `EVA_ACME_HTTP` | `:80` | Где слушать проверку HTTP-01 Let's Encrypt |
+| `EVA_ACME_CA` | — | Дополнительный корень для HTTPS центра (тесты) |
 
 Вход в веб-интерфейс — по имени и паролю (argon2id), сессия 14 дней в
 cookie `HttpOnly`, `SameSite=Strict`; после 5 неудачных попыток за 5 минут
