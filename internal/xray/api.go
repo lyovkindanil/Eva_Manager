@@ -10,9 +10,11 @@ import (
 	statscmd "github.com/xtls/xray-core/app/stats/command"
 	"github.com/xtls/xray-core/common/protocol"
 	"github.com/xtls/xray-core/common/serial"
+	"github.com/xtls/xray-core/proxy/hysteria/account"
 	"github.com/xtls/xray-core/proxy/vless"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/protobuf/proto"
 )
 
 // API — клиент gRPC API Xray. Соединение без TLS: API слушает только
@@ -106,10 +108,34 @@ const FlowVision = "xtls-rprx-vision"
 // StatsService отдаёт его трафик. Уровень 0 — тот, для которого в policy
 // включена статистика по пользователям.
 func (a *API) AddVLESSUser(ctx context.Context, tag, email, uuid string) error {
+	return a.addUser(ctx, tag, email, &vless.Account{Id: uuid, Flow: FlowVision})
+}
+
+// AddHysteriaUser добавляет пользователя Hysteria2 с паролем auth.
+func (a *API) AddHysteriaUser(ctx context.Context, tag, email, auth string) error {
+	return a.addUser(ctx, tag, email, &account.Account{Auth: auth})
+}
+
+// AddUser добавляет пользователя в инбаунд; protocol — inbound.UserProtocol:
+// "vless" (flow Vision), "vless-noflow" (WebSocket, gRPC) или "hysteria2";
+// secret — uuid VLESS или пароль Hysteria2.
+func (a *API) AddUser(ctx context.Context, tag, protocol, email, secret string) error {
+	switch protocol {
+	case "vless":
+		return a.AddVLESSUser(ctx, tag, email, secret)
+	case "vless-noflow":
+		return a.addUser(ctx, tag, email, &vless.Account{Id: secret})
+	case "hysteria2":
+		return a.AddHysteriaUser(ctx, tag, email, secret)
+	}
+	return fmt.Errorf("api xray: протокол %q не поддерживается", protocol)
+}
+
+func (a *API) addUser(ctx context.Context, tag, email string, acc proto.Message) error {
 	op := serial.ToTypedMessage(&handlercmd.AddUserOperation{User: &protocol.User{
 		Level:   0,
 		Email:   email,
-		Account: serial.ToTypedMessage(&vless.Account{Id: uuid, Flow: FlowVision}),
+		Account: serial.ToTypedMessage(acc),
 	}})
 	_, err := a.handler.AlterInbound(ctx, &handlercmd.AlterInboundRequest{Tag: tag, Operation: op})
 	if err != nil {
@@ -149,6 +175,11 @@ func IsUserExists(err error) bool {
 }
 
 // IsUserNotFound — Xray ответил «пользователя нет»: удалять нечего.
+// IsHandlerNotFound — в ядре нет инбаунда с таким тегом.
+func IsHandlerNotFound(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "handler not found")
+}
+
 func IsUserNotFound(err error) bool {
 	return err != nil && strings.Contains(err.Error(), "not found")
 }

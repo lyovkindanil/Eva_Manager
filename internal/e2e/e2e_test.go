@@ -86,7 +86,7 @@ func TestLinkToConnection(t *testing.T) {
 	}
 	defer api.Close()
 	userID, uuid := store.NewID(), store.NewUUID()
-	if err := api.AddVLESSUser(ctx, in.Tag(), userID, uuid); err != nil {
+	if err := api.AddUser(ctx, in.Tag(), in.UserProtocol(), userID, uuid); err != nil {
 		t.Fatalf("пользователь в ядро: %v", err)
 	}
 
@@ -247,7 +247,18 @@ func allowPrivate(t *testing.T, cfg []byte) []byte {
 	if err := json.Unmarshal(cfg, &m); err != nil {
 		t.Fatal(err)
 	}
-	m["routing"] = map[string]any{"rules": []any{}}
+	// Снимаем только правило панели о частных сетях: правила
+	// дополнительного конфига остаются.
+	if r, ok := m["routing"].(map[string]any); ok {
+		kept := []any{}
+		rules, _ := r["rules"].([]any)
+		for _, rule := range rules {
+			if rule.(map[string]any)["outboundTag"] != "block" {
+				kept = append(kept, rule)
+			}
+		}
+		r["rules"] = kept
+	}
 	m["log"] = map[string]any{"loglevel": "debug"} // печатается только при падении
 	for _, o := range m["outbounds"].([]any) {
 		ob := o.(map[string]any)
@@ -272,4 +283,14 @@ func freePort(t *testing.T) int {
 	}
 	defer l.Close()
 	return l.Addr().(*net.TCPAddr).Port
+}
+
+func freeUDPPort(t *testing.T) int {
+	t.Helper()
+	l, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.LocalAddr().(*net.UDPAddr).Port
 }

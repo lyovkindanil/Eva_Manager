@@ -19,9 +19,15 @@ export type Node = {
   agent_version?: string;
   xray?: XrayStatus;
   awg: AWGStatus[];
+  // Сертификаты Let's Encrypt инбаундов сервера.
+  certs: CertStatus[];
   inbounds: number;
   awg_count: number;
 };
+
+// Сертификат Let's Encrypt домена: выпущен (not_after) или ошибка и время
+// следующей попытки.
+export type CertStatus = { domain: string; not_after?: string; error?: string; retry?: string };
 
 // Как поставить агента: ключ и готовые команды.
 export type Install = { key: string; port: number; script: string; docker: string };
@@ -72,7 +78,7 @@ export type User = {
   created_at: string;
 };
 
-export type Access = { kind: "vless" | "awg"; name: string; link: string; awg?: string };
+export type Access = { kind: "vless" | "hysteria2" | "awg" | "wireguard"; name: string; link: string; awg?: string };
 
 export type UserView = User & { access: Access[]; sub_url: string };
 
@@ -91,6 +97,18 @@ export type Inbound = {
   short_id: string;
   encryption: boolean;
   fingerprint: string;
+  network: "tcp" | "udp";
+  // Hysteria2
+  obfs?: boolean;
+  masquerade?: string;
+  // Hysteria2 и VLESS TLS: самоподписанный сертификат (отпечатки) или Let's Encrypt.
+  cert_sha256?: string;
+  key_sha256?: string;
+  acme?: boolean;
+  // VLESS TLS
+  transport?: "tcp" | "ws" | "grpc";
+  path?: string;
+  service_name?: string;
 };
 
 export type AWG = {
@@ -105,9 +123,14 @@ export type AWG = {
   mtu: number;
   dns: string;
   public_key: string;
+  // plain — обычный WireGuard без маскировки AmneziaWG.
+  plain: boolean;
   running: boolean;
   problem?: string;
 };
+
+// Дополнительный конфиг Xray («для опытных») и итоговый конфиг сервера панели.
+export type XrayCustom = { custom: string; help: string; config: string; error?: string };
 
 // Изменение инбаунда: запись в базе есть всегда, applied — дошло ли до ядра.
 export type ApplyResult<T> = { item?: T; applied: boolean; error?: string };
@@ -164,14 +187,28 @@ export const api = {
   traffic: (id: string, days = 30) => get<TrafficDay[]>(`/api/users/${id}/traffic?days=${days}`),
   awgConfURL: (id: string, awg: string) => `/api/users/${id}/awg/${awg}`,
 
+  xrayCustom: () => get<XrayCustom>("/api/xray/custom"),
+  putXrayCustom: (custom: string) => call<ApplyResult<XrayCustom>>("PUT", "/api/xray/custom", { custom }),
+
   inbounds: () => get<Inbound[]>("/api/inbounds"),
-  createInbound: (p: { node_id?: string; name: string; host: string; port?: number; dest?: string; encryption?: boolean }) =>
-    call<ApplyResult<Inbound>>("POST", "/api/inbounds", p),
+  createInbound: (p: {
+    node_id?: string;
+    protocol?: "vless" | "vless-tls" | "hysteria2";
+    name: string;
+    host: string;
+    port?: number;
+    dest?: string;
+    encryption?: boolean;
+    obfs?: boolean;
+    masquerade?: string;
+    acme?: boolean;
+    transport?: "tcp" | "ws" | "grpc";
+  }) => call<ApplyResult<Inbound>>("POST", "/api/inbounds", p),
   patchInbound: (id: string, enabled: boolean) => call<ApplyResult<Inbound>>("PATCH", `/api/inbounds/${id}`, { enabled }),
   deleteInbound: (id: string) => call<ApplyResult<never>>("DELETE", `/api/inbounds/${id}`),
 
   awg: () => get<AWG[]>("/api/awg"),
-  createAWG: (p: { node_id?: string; name?: string; host: string; port?: number; subnet?: string; dns?: string }) =>
+  createAWG: (p: { node_id?: string; name?: string; host: string; port?: number; subnet?: string; dns?: string; plain?: boolean }) =>
     call<AWG>("POST", "/api/awg", p),
   patchAWG: (id: string, enabled: boolean) => call<AWG>("PATCH", `/api/awg/${id}`, { enabled }),
   deleteAWG: (id: string) => call("DELETE", `/api/awg/${id}`),

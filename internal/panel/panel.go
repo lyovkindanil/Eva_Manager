@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lyovkindanil/Eva_Manager/internal/acme"
 	"github.com/lyovkindanil/Eva_Manager/internal/awg"
 	"github.com/lyovkindanil/Eva_Manager/internal/inbound"
 	"github.com/lyovkindanil/Eva_Manager/internal/store"
@@ -24,7 +25,8 @@ const Tick = 30 * time.Second
 
 // XrayAPI — часть gRPC API Xray, нужная панели (интерфейс для тестов).
 type XrayAPI interface {
-	AddVLESSUser(ctx context.Context, tag, email, uuid string) error
+	// AddUser — secret: uuid VLESS или пароль Hysteria2 (тот же uuid).
+	AddUser(ctx context.Context, tag, protocol, email, secret string) error
 	RemoveUser(ctx context.Context, tag, email string) error
 	InboundUsers(ctx context.Context, tag string) ([]string, error)
 	UserTraffic(ctx context.Context, reset bool) (map[string]xray.Traffic, error)
@@ -40,6 +42,8 @@ type Core interface {
 // панели (*store.Store) или состояние, присланное агенту (node.Source).
 type Source interface {
 	Inbounds(ctx context.Context, nodeID string) ([]inbound.Inbound, error)
+	// XrayCustom — дополнительный конфиг Xray администратора.
+	XrayCustom(ctx context.Context) (string, error)
 	ActiveUsersForInbound(ctx context.Context, inboundID string) ([]store.User, error)
 	AWGInterfaces(ctx context.Context, nodeID string) ([]awg.Interface, error)
 	ActiveAWGPeers(ctx context.Context, interfaceID string) ([]awg.Peer, error)
@@ -65,8 +69,11 @@ type Panel struct {
 	Core Core
 	// APIAddr — адрес gRPC API Xray, нужен для сборки конфига.
 	APIAddr string
-	NodeID  string
-	Log     *slog.Logger
+	// Certs — сертификаты Let's Encrypt инбаундов этого сервера; nil —
+	// инбаунды с Let's Encrypt в конфиг не попадают.
+	Certs  *acme.Manager
+	NodeID string
+	Log    *slog.Logger
 	// AWG — процессы AmneziaWG; nil — AmneziaWG недоступен (не Linux).
 	AWG AWGRuntime
 	// Now — часы (в тестах подменяются); nil — time.Now.
@@ -74,6 +81,10 @@ type Panel struct {
 
 	awgMu   sync.Mutex
 	awgSeen map[string]*awgCounters
+	// applyMu — сборка и применение конфига по одному: иначе конфиг,
+	// собранный раньше (например, до выпуска сертификата), мог бы лечь
+	// поверх свежего.
+	applyMu sync.Mutex
 }
 
 func (p *Panel) src() Source {
@@ -123,11 +134,13 @@ func (p *Panel) ApplyLocal(ctx context.Context) error {
 	if p.Core == nil {
 		return p.syncAWG(ctx)
 	}
+	p.applyMu.Lock()
+	defer p.applyMu.Unlock()
 	inbounds, err := p.src().Inbounds(ctx, p.NodeID)
 	if err != nil {
 		return err
 	}
-	config, err := inbound.BuildConfig(p.APIAddr, inbounds)
+	config, err := p.BuildConfig(ctx, inbounds)
 	if err != nil {
 		return err
 	}
@@ -149,6 +162,64 @@ func (p *Panel) ApplyLocal(ctx context.Context) error {
 	}
 	p.log().Info("конфиг применён к ядру", "inbounds", len(inbounds))
 	return p.SyncLocal(ctx)
+}
+
+// BuildConfig — конфиг Xray этого сервера из инбаундов и дополнительного
+// конфига администратора.
+func (p *Panel) BuildConfig(ctx context.Context, inbounds []inbound.Inbound) ([]byte, error) {
+	custom, err := p.src().XrayCustom(ctx)
+	if err != nil {
+		return nil, err
+	}
+	o := inbound.Options{APIAddr: p.APIAddr, Custom: custom}
+	if p.Certs != nil {
+		o.Certs = p.Certs
+		for _, in := range inbounds {
+			p.inConfig(in) // новый домен — выпустить, не дожидаясь минуты
+		}
+	}
+	return inbound.Build(o, inbounds)
+}
+
+// inConfig — инбаунд есть в конфиге Xray: включён и, если ему нужен
+// сертификат Let's Encrypt, тот уже выпущен.
+func (p *Panel) inConfig(in inbound.Inbound) bool {
+	if !in.Enabled {
+		return false
+	}
+	if d := in.ACMEDomain(); d != "" {
+		_, _, ok := p.Certs.Cert(d)
+		if !ok {
+			p.Certs.Kick() // выпустить, не дожидаясь минуты
+		}
+		return ok
+	}
+	return true
+}
+
+// ACMEDomains — домены включённых инбаундов этого сервера, которым нужен
+// сертификат Let's Encrypt.
+func (p *Panel) ACMEDomains(ctx context.Context) []string {
+	inbounds, err := p.src().Inbounds(ctx, p.NodeID)
+	if err != nil {
+		p.log().Warn("инбаунды для Let's Encrypt", "err", err)
+		return nil
+	}
+	var out []string
+	for _, in := range inbounds {
+		if d := in.ACMEDomain(); d != "" && in.Enabled {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+// CertStatuses — сертификаты Let's Encrypt этого сервера.
+func (p *Panel) CertStatuses(ctx context.Context) []acme.Status {
+	if p.Certs == nil {
+		return []acme.Status{}
+	}
+	return p.Certs.Statuses(p.ACMEDomains(ctx))
 }
 
 // SyncUsers сверяет пользователей с ядрами всех серверов: этого
@@ -178,7 +249,7 @@ func (p *Panel) SyncLocal(ctx context.Context) error {
 		return errors.Join(append(errs, err)...)
 	}
 	for _, in := range inbounds {
-		if !in.Enabled {
+		if !p.inConfig(in) {
 			continue
 		}
 		if err := p.syncInbound(ctx, in); err != nil {
@@ -199,6 +270,11 @@ func (p *Panel) syncInbound(ctx context.Context, in inbound.Inbound) error {
 	}
 	tag := in.Tag()
 	have, err := p.API.InboundUsers(ctx, tag)
+	if err != nil && in.ACMEDomain() != "" && xray.IsHandlerNotFound(err) {
+		// Сертификат только что выпущен, конфиг с инбаундом вот-вот
+		// применится (acme.Manager.Run) — тогда и сверим.
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -215,7 +291,7 @@ func (p *Panel) syncInbound(ctx context.Context, in inbound.Inbound) error {
 		if slices.Contains(have, email) {
 			continue
 		}
-		if err := p.API.AddVLESSUser(ctx, tag, email, uuid); err != nil && !xray.IsUserExists(err) {
+		if err := p.API.AddUser(ctx, tag, in.UserProtocol(), email, uuid); err != nil && !xray.IsUserExists(err) {
 			return err
 		}
 		p.log().Info("пользователь добавлен в ядро", "inbound", in.Name, "id", email)

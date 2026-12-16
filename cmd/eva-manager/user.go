@@ -161,7 +161,7 @@ func printUserAccess(ctx context.Context, st *store.Store, cfg *config.Config, u
 		return err
 	}
 	for _, a := range awgs {
-		key, err := a.Interface.VPNKey(a.Peer, u.Name+" · "+a.Interface.Name)
+		key, err := a.Interface.ClientLink(a.Peer, u.Name+" · "+a.Interface.Name)
 		if err != nil {
 			return err
 		}

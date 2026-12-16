@@ -235,6 +235,14 @@ func scanAdmin(r scanner) (*Admin, error) {
 	return &a, nil
 }
 
+// SettingXrayCustom — ключ дополнительного конфига Xray в settings.
+const SettingXrayCustom = "xray.custom"
+
+// XrayCustom — дополнительный конфиг Xray администратора (пусто — нет).
+func (s *Store) XrayCustom(ctx context.Context) (string, error) {
+	return s.Setting(ctx, SettingXrayCustom)
+}
+
 // Setting — значение из таблицы settings; "" — не задано.
 func (s *Store) Setting(ctx context.Context, key string) (string, error) {
 	var v string

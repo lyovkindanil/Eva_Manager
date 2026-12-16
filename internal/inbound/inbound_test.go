@@ -158,7 +158,7 @@ func TestDecryptionStringMatchesXrayRules(t *testing.T) {
 
 func TestConfigFragmentShape(t *testing.T) {
 	in := newTestInbound(t, true)
-	frag, err := in.ConfigFragment()
+	frag, err := in.ConfigFragment(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -239,7 +239,11 @@ func TestBuildConfigAcceptedByXray(t *testing.T) {
 	plain.ID, plain.Port = "plain", 20443
 	enc := newTestInbound(t, true)
 	enc.ID, enc.Port = "enc", 20444
-	cfg, err := BuildConfig("127.0.0.1:10085", []Inbound{plain, enc})
+	// Hysteria2 на том же порту, что VLESS: у него UDP.
+	hy := newTestHysteria(t, true)
+	hy.ID, hy.Port = "hy", 20443
+	hy.Hysteria.Masquerade = "https://www.bing.com/"
+	cfg, err := BuildConfig("127.0.0.1:10085", []Inbound{plain, enc, hy})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,7 +285,7 @@ func TestValidate(t *testing.T) {
 		if err := in.Validate(); err == nil {
 			t.Errorf("%s: принят", tc.name)
 		}
-		if _, err := in.ConfigFragment(); err == nil {
+		if _, err := in.ConfigFragment(nil); err == nil {
 			t.Errorf("%s: фрагмент построился", tc.name)
 		}
 	}
@@ -292,13 +296,21 @@ func TestValidate(t *testing.T) {
 
 func TestNextPort(t *testing.T) {
 	busy := func(p int) bool { return p == 443 || p == 2053 }
-	if p := NextPort(nil, nil); p != 443 {
+	if p := NextPort(nil, "tcp", nil); p != 443 {
 		t.Errorf("пусто: %d", p)
 	}
-	if p := NextPort(nil, busy); p != 8443 {
+	if p := NextPort(nil, "tcp", busy); p != 8443 {
 		t.Errorf("443 занят: %d", p)
 	}
-	if p := NextPort([]Inbound{{Port: 8443}}, busy); p != 2083 {
+	vless := Inbound{Protocol: ProtocolVLESS, Port: 8443}
+	if p := NextPort([]Inbound{vless}, "tcp", busy); p != 2083 {
 		t.Errorf("443, 2053 заняты, 8443 у инбаунда: %d", p)
+	}
+	// TCP-порт VLESS не мешает Hysteria2 (UDP), и наоборот.
+	if p := NextPort([]Inbound{{Protocol: ProtocolVLESS, Port: 443}}, "udp", nil); p != 443 {
+		t.Errorf("udp рядом с vless на 443: %d", p)
+	}
+	if p := NextPort([]Inbound{{Protocol: ProtocolHysteria2, Port: 443}}, "udp", nil); p != 8443 {
+		t.Errorf("udp 443 у hysteria2: %d", p)
 	}
 }

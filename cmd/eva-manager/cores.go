@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"github.com/lyovkindanil/Eva_Manager/internal/acme"
 	"github.com/lyovkindanil/Eva_Manager/internal/awg"
 	"github.com/lyovkindanil/Eva_Manager/internal/config"
 	"github.com/lyovkindanil/Eva_Manager/internal/inbound"
@@ -44,7 +45,12 @@ func startCores(ctx context.Context, cfg *config.Config, log *slog.Logger, pn *p
 		if x.API, err = xray.Dial(cfg.XrayAPI); err != nil {
 			return nil, err
 		}
-		base, err := inbound.BuildConfig(cfg.XrayAPI, inbs)
+		pn.APIAddr = cfg.XrayAPI
+		if pn.Certs, err = acme.New(filepath.Join(cfg.DataDir, "acme"), log); err != nil {
+			x.API.Close()
+			return nil, err
+		}
+		base, err := pn.BuildConfig(ctx, inbs)
 		if err != nil {
 			x.API.Close()
 			return nil, err
@@ -62,8 +68,17 @@ func startCores(ctx context.Context, cfg *config.Config, log *slog.Logger, pn *p
 			}
 		}
 		core.beforeStop = beforeStop
-		core.wg.Add(1)
+		core.wg.Add(2)
 		go core.run(ctx)
+		// Let's Encrypt: выпуск и продление; новый сертификат — новый конфиг.
+		go func() {
+			defer core.wg.Done()
+			pn.Certs.Run(ctx, pn.ACMEDomains, func(ctx context.Context) {
+				if err := pn.ApplyLocal(ctx); err != nil {
+					log.Warn("конфиг с новым сертификатом", "err", err)
+				}
+			})
+		}()
 	}
 
 	// AmneziaWG: по процессу `eva-manager awg-run` на интерфейс.

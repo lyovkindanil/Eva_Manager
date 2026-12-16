@@ -110,7 +110,11 @@ func run(ctx context.Context, cmd string, log *slog.Logger) error {
 		if err != nil {
 			return err
 		}
-		b, err := inbound.BuildConfig(cfg.XrayAPI, inbs)
+		custom, err := st.XrayCustom(ctx)
+		if err != nil {
+			return err
+		}
+		b, err := inbound.Build(inbound.Options{APIAddr: cfg.XrayAPI, Custom: custom}, inbs)
 		if err != nil {
 			return err
 		}
@@ -125,8 +129,8 @@ const usage = `Использование: eva-manager <команда>
   serve          запустить панель (по умолчанию)
   agent          агент: этот сервер под управлением панели на другом
                  (ключ — из панели, «Серверы» → «Добавить»)
-  inbound        инбаунды: add | list | del
-  awg            AmneziaWG: add | list | del | enable | disable
+  inbound        инбаунды VLESS Reality и Hysteria2: add | list | del
+  awg            AmneziaWG и обычный WireGuard (add --plain): add | list | del | enable | disable
   node           серверы с агентами: add | list | install | del
   user           пользователи: add | list | show | conf | del | enable | disable | reset-traffic
   apply          применить конфиг из базы к работающему ядру и AmneziaWG

@@ -37,10 +37,13 @@ jobs:
       # Та же версия и та же проверка SHA-256, что в Docker-образе.
       - name: Xray
         run: scripts/fetch-xray.sh "$(cat XRAY_VERSION)" "$RUNNER_TEMP/xray"
+      - name: Pebble (тестовый центр Let's Encrypt)
+        run: GOBIN="$RUNNER_TEMP/pebble" go install github.com/letsencrypt/pebble/v2/cmd/pebble@v2.10.3
       - name: go test
         env:
           EVA_TEST_POSTGRES_URL: postgres://eva:eva@127.0.0.1:5432/eva_test?sslmode=disable
           EVA_TEST_XRAY_BIN: ${{ runner.temp }}/xray/xray
+          EVA_TEST_PEBBLE: ${{ runner.temp }}/pebble/pebble
         run: go test -race -count=1 -v ./... 2>&1 | tee test.log; exit "${PIPESTATUS[0]}"
       # Настоящие интерфейсы AmneziaWG: процесс awg-run, NAT в iptables
       # раннера (с политикой FORWARD DROP от Docker), перезапуск при падении.

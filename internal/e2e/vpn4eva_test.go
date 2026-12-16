@@ -3,6 +3,7 @@ package e2e
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -41,27 +42,55 @@ func TestVPN4EvaClient(t *testing.T) {
 	if xrayBin == "" || bench == "" {
 		t.Skipf("нужны %s и %s", xraypanel.EnvXrayBin, EnvVPN4EvaBench)
 	}
-	t.Run("reality", func(t *testing.T) { vpn4evaClient(t, xrayBin, bench, false) })
-	t.Run("reality+encryption", func(t *testing.T) { vpn4evaClient(t, xrayBin, bench, true) })
+	reality := func(encryption bool) func(t *testing.T) inbound.Inbound {
+		return func(t *testing.T) inbound.Inbound {
+			dest, destAddr := fakeDest(t, "e2e.test")
+			t.Cleanup(func() { dest.Close() })
+			in, err := inbound.NewVLESSReality(store.NewID(), "node", "E2E", freePort(t), "127.0.0.1", destAddr)
+			if err != nil {
+				t.Fatal(err)
+			}
+			in.Reality.ServerNames = []string{"e2e.test"}
+			if encryption {
+				if err := in.EnableEncryption("native", "0rtt", 600, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return in
+		}
+	}
+	hysteria := func(obfs bool) func(t *testing.T) inbound.Inbound {
+		return func(t *testing.T) inbound.Inbound {
+			in, err := inbound.NewHysteria2(store.NewID(), "node", "E2E", freeUDPPort(t), "127.0.0.1", false, obfs, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return in
+		}
+	}
+	vlessTLS := func(transport string) func(t *testing.T) inbound.Inbound {
+		return func(t *testing.T) inbound.Inbound {
+			in, err := inbound.NewVLESSTLS(store.NewID(), "node", "E2E", freePort(t), "127.0.0.1", transport, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return in
+		}
+	}
+	t.Run("reality", func(t *testing.T) { vpn4evaClient(t, xrayBin, bench, reality(false)) })
+	t.Run("reality+encryption", func(t *testing.T) { vpn4evaClient(t, xrayBin, bench, reality(true)) })
+	t.Run("hysteria2", func(t *testing.T) { vpn4evaClient(t, xrayBin, bench, hysteria(false)) })
+	t.Run("hysteria2+salamander", func(t *testing.T) { vpn4evaClient(t, xrayBin, bench, hysteria(true)) })
+	for _, tr := range []string{inbound.TransportTCP, inbound.TransportWS, inbound.TransportGRPC} {
+		t.Run("vless-tls-"+tr, func(t *testing.T) { vpn4evaClient(t, xrayBin, bench, vlessTLS(tr)) })
+	}
 }
 
-func vpn4evaClient(t *testing.T, xrayBin, bench string, encryption bool) {
+func vpn4evaClient(t *testing.T, xrayBin, bench string, mk func(t *testing.T) inbound.Inbound) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
-	dest, destAddr := fakeDest(t, "e2e.test")
-	defer dest.Close()
-	xrayPort := freePort(t)
-	in, err := inbound.NewVLESSReality(store.NewID(), "node", "E2E", xrayPort, "127.0.0.1", destAddr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	in.Reality.ServerNames = []string{"e2e.test"}
-	if encryption {
-		if err := in.EnableEncryption("native", "0rtt", 600, ""); err != nil {
-			t.Fatal(err)
-		}
-	}
+	in := mk(t)
 	apiAddr := net.JoinHostPort("127.0.0.1", strconv.Itoa(freePort(t)))
 	cfg, err := inbound.BuildConfig(apiAddr, []inbound.Inbound{in})
 	if err != nil {
@@ -79,7 +108,7 @@ func vpn4evaClient(t *testing.T, xrayBin, bench string, encryption bool) {
 	}
 	defer api.Close()
 	userID, uuid := store.NewID(), store.NewUUID()
-	if err := api.AddVLESSUser(ctx, in.Tag(), userID, uuid); err != nil {
+	if err := api.AddUser(ctx, in.Tag(), in.UserProtocol(), userID, uuid); err != nil {
 		t.Fatalf("пользователь в ядро: %v", err)
 	}
 	link, err := in.Link(uuid, "тест · E2E")
@@ -95,38 +124,30 @@ func vpn4evaClient(t *testing.T, xrayBin, bench string, encryption bool) {
 	defer target.Close()
 	targetURL := strings.Replace(target.URL, "127.0.0.1", "localhost", 1)
 
-	prof, _ := json.Marshal(map[string]string{"server": link})
-	profPath := filepath.Join(t.TempDir(), "profile.json")
-	if err := os.WriteFile(profPath, prof, 0o600); err != nil {
-		t.Fatal(err)
+	profile := map[string]string{"server": link}
+	if c := in.Certs(); c != nil {
+		// Самоподписанный сертификат: приложение запоминает его ключ при
+		// первом подключении (cert_pin профиля). Без отпечатка клиент
+		// сертификат не принимает — проверка в ссылке не отключена.
+		// gRPC повторяет неудачное рукопожатие до таймаута: хватит 15 секунд.
+		short, cancel := context.WithTimeout(ctx, 15*time.Second)
+		res, err := runBench(short, bench, profile, targetURL)
+		cancel()
+		if err == nil && res.ok() {
+			t.Fatal("клиент принял самоподписанный сертификат без отпечатка")
+		}
+		pin, err := c.KeyPinSHA256()
+		if err != nil {
+			t.Fatal(err)
+		}
+		profile["cert_pin"] = pin
 	}
-	out, err := exec.CommandContext(ctx, bench, "-c", profPath, "-n", "5", "-url", targetURL, "-json").Output()
+	res, err := runBench(ctx, bench, profile, targetURL)
 	if err != nil {
-		t.Fatalf("vpn4eva-bench: %v\n%s\nxray:\n%s", err, out, proc.Logs())
+		t.Fatalf("vpn4eva-bench: %v\nxray:\n%s", err, proc.Logs())
 	}
-	var res struct {
-		Results []struct {
-			Name   string
-			Stats  struct{ N, Failed int }
-			Errors map[string]int
-		}
-	}
-	if err := json.Unmarshal(out, &res); err != nil {
-		t.Fatalf("вывод vpn4eva-bench: %v\n%s", err, out)
-	}
-	found := false
-	for _, r := range res.Results {
-		if !strings.HasPrefix(r.Name, "HTTP через") {
-			continue
-		}
-		found = true
-		t.Logf("%s: %d из %d", r.Name, r.Stats.N-r.Stats.Failed, r.Stats.N)
-		if r.Stats.N == 0 || r.Stats.Failed != 0 {
-			t.Fatalf("ошибки через туннель: %v\nxray:\n%s", r.Errors, proc.Logs())
-		}
-	}
-	if !found {
-		t.Fatalf("нет серии через туннель:\n%s", out)
+	if !res.ok() {
+		t.Fatalf("ошибки через туннель: %s\nxray:\n%s", res.out, proc.Logs())
 	}
 	// Трафик в ядре под email = id — запросы шли через сервер панели.
 	traffic, err := api.UserTraffic(ctx, false)
@@ -136,4 +157,53 @@ func vpn4evaClient(t *testing.T, xrayBin, bench string, encryption bool) {
 	if tt := traffic[userID]; tt.Downlink == 0 {
 		t.Fatalf("ядро не видело трафика пользователя: %+v", traffic)
 	}
+}
+
+type benchResult struct {
+	Results []struct {
+		Name   string
+		Stats  struct{ N, Failed int }
+		Errors map[string]int
+	}
+	out []byte
+}
+
+// ok — была серия запросов через туннель, и все дошли.
+func (r benchResult) ok() bool {
+	found := false
+	for _, s := range r.Results {
+		if !strings.HasPrefix(s.Name, "HTTP через") {
+			continue
+		}
+		if s.Stats.N == 0 || s.Stats.Failed != 0 {
+			return false
+		}
+		found = true
+	}
+	return found
+}
+
+// runBench прогоняет vpn4eva-bench с профилем prof (поля profile.json
+// приложения).
+func runBench(ctx context.Context, bench string, prof map[string]string, targetURL string) (benchResult, error) {
+	var res benchResult
+	raw, _ := json.Marshal(prof)
+	dir, err := os.MkdirTemp("", "vpn4eva-profile")
+	if err != nil {
+		return res, err
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "profile.json")
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		return res, err
+	}
+	out, err := exec.CommandContext(ctx, bench, "-c", path, "-n", "5", "-url", targetURL, "-json").Output()
+	res.out = out
+	if err != nil {
+		return res, fmt.Errorf("%w\n%s", err, out)
+	}
+	if err := json.Unmarshal(out, &res); err != nil {
+		return res, fmt.Errorf("вывод: %w\n%s", err, out)
+	}
+	return res, nil
 }

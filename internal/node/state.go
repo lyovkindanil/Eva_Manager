@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"sync"
 
+	"github.com/lyovkindanil/Eva_Manager/internal/acme"
 	"github.com/lyovkindanil/Eva_Manager/internal/awg"
 	"github.com/lyovkindanil/Eva_Manager/internal/inbound"
 	"github.com/lyovkindanil/Eva_Manager/internal/store"
@@ -27,6 +28,9 @@ type State struct {
 	// PeerUsers — public_key → id пользователя всех пиров интерфейса: по
 	// ним счётчики UAPI относятся к пользователям.
 	PeerUsers map[string]map[string]string `json:"peer_users"`
+	// XrayCustom — дополнительный конфиг Xray администратора (общий для
+	// всех серверов).
+	XrayCustom string `json:"xray_custom,omitempty"`
 }
 
 // User — пользователь в ядре: email в Xray — его id.
@@ -54,6 +58,12 @@ func (s *Source) Get() State {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return s.st
+}
+
+func (s *Source) XrayCustom(context.Context) (string, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.st.XrayCustom, nil
 }
 
 func (s *Source) Inbounds(context.Context, string) ([]inbound.Inbound, error) {
@@ -110,6 +120,8 @@ type Status struct {
 	Xray    Xray   `json:"xray"`
 	// AWG — процессы интерфейсов AmneziaWG.
 	AWG []awg.Status `json:"awg"`
+	// Certs — сертификаты Let's Encrypt инбаундов сервера.
+	Certs []acme.Status `json:"certs,omitempty"`
 }
 
 // Xray — состояние Xray на сервере агента.

@@ -36,6 +36,7 @@ func awgCmd(ctx context.Context, cfg *config.Config, args []string) error {
 		subnet := fs.String("subnet", "", "подсеть клиентов (по умолчанию первая свободная из 10.8.0.0/24, 10.9.0.0/24…)")
 		dns := fs.String("dns", awg.DefaultDNS, "DNS для клиентов")
 		on := fs.String("node", "", "сервер (eva-manager node list); по умолчанию сервер панели")
+		plain := fs.Bool("plain", false, "обычный WireGuard без маскировки (для официального приложения WireGuard)")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -59,7 +60,7 @@ func awgCmd(ctx context.Context, cfg *config.Config, args []string) error {
 		}
 		in, err := awg.NewOnNode(store.NewID(), node.ID, awg.Options{
 			Name: *name, Iface: *iface, Host: *host, Subnet: *subnet, DNS: *dns, Port: *port,
-			System: sys}, existing)
+			Plain: *plain, System: sys}, existing)
 		if err != nil {
 			return err
 		}
@@ -67,7 +68,11 @@ func awgCmd(ctx context.Context, cfg *config.Config, args []string) error {
 			return err
 		}
 		pub, _ := awg.PublicKey(in.Settings.PrivateKey)
-		fmt.Printf("AmneziaWG %q создан: %s, UDP %s, подсеть %s\n  ключ сервера %s\n", in.Name, in.Iface, in.Endpoint(), in.Settings.Subnet, pub)
+		kind := "AmneziaWG"
+		if in.Settings.Plain {
+			kind = "WireGuard"
+		}
+		fmt.Printf("%s %q создан: %s, UDP %s, подсеть %s\n  ключ сервера %s\n", kind, in.Name, in.Iface, in.Endpoint(), in.Settings.Subnet, pub)
 		fmt.Println("Пиры выданы всем пользователям. Панель поднимет интерфейс за 30 секунд или сразу: eva-manager apply")
 		return nil
 	case "list":

@@ -70,10 +70,13 @@ func serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	}()
 	var serverPanel server.Panel = pn
 
-	srv := &server.Server{DB: d, Store: st, Xray: x, Panel: serverPanel, Token: token, Log: log,
+	srv := &server.Server{DB: d, Store: st, Xray: x, Panel: serverPanel, Token: token, Log: log, XrayAPIAddr: cfg.XrayAPI,
 		SubURL: cfg.SubURL, SubListen: cfg.SubListen, Remotes: pn.Remotes, PanelPin: pin}
 	if mgr != nil {
 		srv.AWG = mgr.Statuses
+	}
+	if pn.Certs != nil {
+		srv.Certs = pn.CertStatuses
 	}
 	servers := []*http.Server{newHTTP(srv.Handler())}
 	addrs := []string{cfg.Listen}

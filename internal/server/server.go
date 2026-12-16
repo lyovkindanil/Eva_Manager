@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lyovkindanil/Eva_Manager/internal/acme"
 	"github.com/lyovkindanil/Eva_Manager/internal/awg"
 	"github.com/lyovkindanil/Eva_Manager/internal/buildinfo"
 	"github.com/lyovkindanil/Eva_Manager/internal/db"
@@ -60,6 +61,10 @@ type Server struct {
 	PanelPin node.Pin
 	// AWG — состояние процессов AmneziaWG; nil — недоступно.
 	AWG func() []awg.Status
+	// Certs — сертификаты Let's Encrypt этого сервера; nil — нет.
+	Certs func(context.Context) []acme.Status
+	// XrayAPIAddr — адрес gRPC API Xray сервера панели (для показа конфига).
+	XrayAPIAddr string
 	// Web — файлы интерфейса; по умолчанию встроенные.
 	Web fs.FS
 	Log *slog.Logger

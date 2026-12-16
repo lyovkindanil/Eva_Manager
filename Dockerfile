@@ -33,6 +33,10 @@ RUN sh /tmp/fetch-xray.sh "$(cat /tmp/XRAY_VERSION)" /opt/xray "${TARGETARCH:-am
 # запускается и без cap_add.
 COPY --from=build /out/eva-manager /opt/eva-awg
 RUN setcap cap_net_admin,cap_net_bind_service=+ep /opt/eva-awg
+# Панели и агенту — только право слушать порт 80 на время проверки
+# Let's Encrypt (HTTP-01); это право есть в Docker по умолчанию.
+COPY --from=build /out/eva-manager /opt/eva-manager
+RUN setcap cap_net_bind_service=+ep /opt/eva-manager
 
 FROM alpine:3.22
 # iptables — NAT для клиентов AmneziaWG: правила ставит процесс eva-awg
@@ -48,7 +52,7 @@ RUN apk add --no-cache ca-certificates tzdata iptables iptables-legacy \
     && apk del .setcap
 COPY --from=xray /opt/xray/xray /usr/local/bin/xray
 COPY --from=xray /opt/xray/geoip.dat /opt/xray/geosite.dat /usr/local/share/xray/
-COPY --from=build /out/eva-manager /usr/local/bin/eva-manager
+COPY --from=xray /opt/eva-manager /usr/local/bin/eva-manager
 COPY --from=xray /opt/eva-awg /usr/local/bin/eva-awg
 ENV EVA_DATA_DIR=/var/lib/eva-manager \
     EVA_LISTEN=0.0.0.0:8080 \

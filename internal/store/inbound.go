@@ -18,7 +18,7 @@ func (s *Store) CreateInbound(ctx context.Context, in inbound.Inbound) error {
 	if err := in.Validate(); err != nil {
 		return err
 	}
-	settings, err := json.Marshal(in.Reality)
+	settings, err := json.Marshal(in.Settings())
 	if err != nil {
 		return err
 	}
@@ -132,7 +132,16 @@ func scanInbound(r scanner) (*inbound.Inbound, error) {
 		}
 		return nil, err
 	}
-	if err := json.Unmarshal([]byte(settings), &in.Reality); err != nil {
+	var dst any = &in.Reality
+	switch in.Protocol {
+	case inbound.ProtocolHysteria2:
+		in.Hysteria = &inbound.Hysteria2{}
+		dst = in.Hysteria
+	case inbound.ProtocolVLESSTLS:
+		in.TLS = &inbound.VLESSTLS{}
+		dst = in.TLS
+	}
+	if err := json.Unmarshal([]byte(settings), dst); err != nil {
 		return nil, fmt.Errorf("инбаунд %s: settings: %w", in.Name, err)
 	}
 	return &in, nil

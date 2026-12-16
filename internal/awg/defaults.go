@@ -84,6 +84,8 @@ func NextSubnet(existing []Interface, sys System) string {
 type Options struct {
 	Name, Iface, Host, Subnet, DNS string
 	Port                           int
+	// Plain — обычный WireGuard без маскировки AmneziaWG.
+	Plain bool
 	// System — проверка занятого в системе: и для значений по
 	// умолчанию, и для заданных администратором.
 	System System
@@ -97,6 +99,9 @@ func NewOnNode(id, nodeID string, o Options, existing []Interface) (Interface, e
 	}
 	if o.Name == "" {
 		o.Name = "AmneziaWG"
+		if o.Plain {
+			o.Name = "WireGuard"
+		}
 		if len(existing) > 0 {
 			o.Name += " " + o.Iface
 		}
@@ -109,6 +114,9 @@ func NewOnNode(id, nodeID string, o Options, existing []Interface) (Interface, e
 	in, err := New(id, nodeID, o.Name, o.Iface, o.Port, o.Host)
 	if err != nil {
 		return Interface{}, err
+	}
+	if o.Plain {
+		in.Settings.Plain, in.Settings.Obf, in.Settings.MTU = true, Obfuscation{}, PlainMTU
 	}
 	if o.DNS != "" {
 		in.Settings.DNS = o.DNS

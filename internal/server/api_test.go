@@ -173,9 +173,48 @@ func TestResourcesAPI(t *testing.T) {
 		if code := b.json("POST", "/api/inbounds", map[string]any{"name": "NL-2", "host": "vpn.example.com", "port": 443}, nil); code != 409 {
 			t.Fatalf("занятый порт: %d", code)
 		}
+		// Hysteria2 — UDP: порт 443 свободен, хотя TCP 443 у VLESS.
+		var hy struct {
+			Item    InboundView
+			Applied bool
+		}
+		if code := b.json("POST", "/api/inbounds", map[string]any{"protocol": "hysteria2", "name": "HY-1", "host": "vpn.example.com", "port": 443, "obfs": true}, &hy); code != 201 || !hy.Applied {
+			t.Fatalf("hysteria2: %d %+v", code, hy)
+		}
+		if v := hy.Item; v.Protocol != "hysteria2" || v.Network != "udp" || !v.Obfs || len(v.CertSHA256) != 64 || v.KeySHA256 == "" {
+			t.Fatalf("hysteria2: %+v", v)
+		}
+		if code := b.json("POST", "/api/inbounds", map[string]any{"protocol": "hysteria2", "name": "HY-2", "host": "vpn.example.com", "port": 443}, nil); code != 409 {
+			t.Fatalf("занятый UDP-порт: %d", code)
+		}
+		if code, body := b.do("POST", "/api/awg", map[string]any{"host": "vpn.example.com", "port": 443}, true); code/100 != 4 || !strings.Contains(body, "443") {
+			t.Fatalf("AmneziaWG на порту Hysteria2: %d %s", code, body)
+		}
+		// VLESS TLS: TCP, рядом с VLESS Reality на 443 — следующий порт;
+		// Let's Encrypt — только на домен.
+		var vt struct {
+			Item    InboundView
+			Applied bool
+		}
+		if code := b.json("POST", "/api/inbounds", map[string]any{"protocol": "vless-tls", "transport": "grpc", "acme": true, "name": "NL-GRPC", "host": "vpn.example.com"}, &vt); code != 201 {
+			t.Fatalf("vless-tls: %d %+v", code, vt)
+		}
+		if v := vt.Item; v.Protocol != "vless-tls" || v.Transport != "grpc" || v.ServiceName == "" || !v.ACME || v.Port == 443 || v.CertSHA256 != "" {
+			t.Fatalf("vless-tls: %+v", v)
+		}
+		if code, body := b.do("POST", "/api/inbounds", map[string]any{"protocol": "vless-tls", "acme": true, "name": "IP", "host": "203.0.113.7"}, true); code != 400 || !strings.Contains(body, "домен") {
+			t.Fatalf("Let's Encrypt на IP: %d %s", code, body)
+		}
+		if code := b.json("POST", "/api/inbounds", map[string]any{"protocol": "trojan", "name": "T"}, nil); code != 400 {
+			t.Fatalf("неизвестный протокол: %d", code)
+		}
 		var awgv AWGView
 		if code := b.json("POST", "/api/awg", map[string]any{"host": "vpn.example.com"}, &awgv); code != 201 || awgv.Iface != "awg0" || awgv.Port != 51820 {
 			t.Fatalf("awg: %d %+v", code, awgv)
+		}
+		var wgv AWGView
+		if code := b.json("POST", "/api/awg", map[string]any{"host": "vpn.example.com", "plain": true}, &wgv); code != 201 || !wgv.Plain || !strings.HasPrefix(wgv.Name, "WireGuard") || wgv.Obf.Jc != 0 || wgv.Port == awgv.Port {
+			t.Fatalf("wireguard: %d %+v", code, wgv)
 		}
 
 		expires := time.Now().Add(30 * 24 * time.Hour).UTC().Format(time.RFC3339)
@@ -183,7 +222,12 @@ func TestResourcesAPI(t *testing.T) {
 		if code := b.json("POST", "/api/users", map[string]any{"name": "Даша", "traffic_limit": 10 << 30, "expires_at": expires}, &u); code != 201 {
 			t.Fatal(code)
 		}
-		if len(u.Access) != 2 || u.Access[0].Kind != "vless" || u.Access[1].Kind != "awg" || !strings.HasPrefix(u.SubURL, ts.URL+"/sub/") {
+		kinds := map[string]Access{}
+		for _, a := range u.Access {
+			kinds[a.Kind] = a
+		}
+		if len(u.Access) != 5 || kinds["vless"].Link == "" || kinds["vless-tls"].Link == "" || kinds["hysteria2"].Link == "" || kinds["awg"].AWG == "" ||
+			!strings.HasPrefix(kinds["wireguard"].Link, "wireguard://") || !strings.HasPrefix(u.SubURL, ts.URL+"/sub/") {
 			t.Fatalf("%+v", u)
 		}
 		for _, a := range u.Access {
@@ -194,7 +238,7 @@ func TestResourcesAPI(t *testing.T) {
 		if code := b.json("POST", "/api/users", map[string]any{"name": "Даша"}, nil); code != 409 {
 			t.Fatalf("дубль имени: %d", code)
 		}
-		code, conf := b.do("GET", "/api/users/"+u.ID+"/awg/"+u.Access[1].AWG, nil, false)
+		code, conf := b.do("GET", "/api/users/"+u.ID+"/awg/"+kinds["awg"].AWG, nil, false)
 		if code != 200 || !strings.Contains(conf, "[Interface]") {
 			t.Fatalf("conf: %d %s", code, conf)
 		}
@@ -232,6 +276,28 @@ func TestResourcesAPI(t *testing.T) {
 		}
 		if code := b.json("DELETE", "/api/awg/"+awgv.ID, nil, nil); code != 200 {
 			t.Fatal(code)
+		}
+
+		// Дополнительный конфиг Xray: плохой не сохраняется, хороший
+		// применяется и виден в итоговом конфиге без закрытых ключей.
+		if code, body := b.do("PUT", "/api/xray/custom", map[string]any{"custom": `{"inbounds": []}`}, true); code != 400 || !strings.Contains(body, "Подключениях") {
+			t.Fatalf("плохое дополнение: %d %s", code, body)
+		}
+		applies := p.applies
+		var xc struct {
+			Item    XrayCustomView
+			Applied bool
+		}
+		if code := b.json("PUT", "/api/xray/custom", map[string]any{"custom": `{"outbounds": [{"tag": "warp", "protocol": "freedom"}]}`}, &xc); code != 200 || !xc.Applied || p.applies == applies {
+			t.Fatalf("дополнение: %d %+v", code, xc)
+		}
+		var got XrayCustomView
+		b.json("GET", "/api/xray/custom", nil, &got)
+		if !strings.Contains(got.Custom, "warp") || !strings.Contains(got.Config, `"warp"`) || got.Help == "" || got.Error != "" {
+			t.Fatalf("%+v", got)
+		}
+		if strings.Contains(got.Config, `"privateKey": "`) && !strings.Contains(got.Config, `"privateKey": "…"`) {
+			t.Fatal("закрытый ключ в показанном конфиге")
 		}
 
 		// Адрес подписок из настроек.
