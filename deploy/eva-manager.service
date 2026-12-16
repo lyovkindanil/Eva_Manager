@@ -13,10 +13,13 @@ Environment=EVA_XRAY_BIN=/usr/local/lib/eva-manager/xray/xray
 Environment=XRAY_LOCATION_ASSET=/usr/local/lib/eva-manager/xray
 # Лок iptables-legacy: в /run у пользователя eva прав нет.
 Environment=XTABLES_LOCKFILE=/run/amneziawg/xtables.lock
+# Режим: serve — панель; EVA_MODE=agent в env — агент под управлением
+# панели на другом сервере (его ставит install.sh --agent).
+Environment=EVA_MODE=serve
 # Свои настройки (EVA_LISTEN, EVA_SUB_LISTEN, EVA_SUB_URL…) — здесь, их
 # install.sh не перезаписывает.
 EnvironmentFile=-/etc/eva-manager/env
-ExecStart=/usr/local/lib/eva-manager/eva-manager serve
+ExecStart=/usr/local/lib/eva-manager/eva-manager $EVA_MODE
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=30

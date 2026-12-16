@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -8,16 +9,12 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path/filepath"
-	"runtime"
 	"sync"
 	"time"
 
-	"github.com/lyovkindanil/Eva_Manager/internal/awg"
 	"github.com/lyovkindanil/Eva_Manager/internal/buildinfo"
 	"github.com/lyovkindanil/Eva_Manager/internal/config"
 	"github.com/lyovkindanil/Eva_Manager/internal/db"
-	"github.com/lyovkindanil/Eva_Manager/internal/inbound"
 	"github.com/lyovkindanil/Eva_Manager/internal/panel"
 	"github.com/lyovkindanil/Eva_Manager/internal/server"
 	"github.com/lyovkindanil/Eva_Manager/internal/store"
@@ -41,68 +38,28 @@ func serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	}
 	log.Info("eva-manager", "version", buildinfo.Version, "db", d.Dialect)
 
-	core := &supervisor{log: log}
-	x := server.Xray{Problem: core.problem}
 	pn := &panel.Panel{Store: st, NodeID: node.ID, Log: log}
-	if bin, err := xray.FindBin(cfg.XrayBin); err != nil {
-		core.setProblem("Xray не найден: укажите путь в EVA_XRAY_BIN или установите xray в PATH")
-		log.Warn("xray не найден, панель работает без ядра", "err", err)
-	} else if v, err := xray.Version(ctx, bin); err != nil {
-		core.setProblem("Xray не запускается: " + err.Error())
-		log.Error("xray", "err", err)
-	} else {
-		x.Version = v
-		x.Process = xray.NewProcess(bin, filepath.Join(cfg.DataDir, "xray", "config.json"))
-		if x.API, err = xray.Dial(cfg.XrayAPI); err != nil {
-			return err
-		}
-		defer x.API.Close()
-		inbs, err := st.Inbounds(ctx, node.ID)
-		if err != nil {
-			return err
-		}
-		base, err := inbound.BuildConfig(cfg.XrayAPI, inbs)
-		if err != nil {
-			return err
-		}
-		core.proc = x.Process
-		core.cfg = base
-		log.Info("xray", "version", v, "bin", bin)
-
-		// Supervisor как Core даёт горячее применение конфига без
-		// перезапуска панели.
-		pn.API, pn.Core, pn.APIAddr = x.API, core, cfg.XrayAPI
-		core.onStart = func(ctx context.Context) {
-			if err := pn.SyncUsers(ctx); err != nil {
-				log.Warn("пользователи после запуска ядра", "err", err)
-			}
-		}
-		core.beforeStop = func(ctx context.Context) {
-			if err := pn.CollectOnce(ctx); err != nil {
-				log.Warn("трафик перед остановкой ядра", "err", err)
-			}
-		}
-		core.wg.Add(1)
-		go core.run(ctx)
+	inbs, err := st.Inbounds(ctx, node.ID)
+	if err != nil {
+		return err
 	}
-
-	// AmneziaWG: по процессу `eva-manager awg-run` на интерфейс.
-	var mgr *awg.Manager
-	if runtime.GOOS == "linux" {
-		self, err := os.Executable()
-		if err != nil {
-			return err
+	cs, err := startCores(ctx, cfg, log, pn, inbs, func(ctx context.Context) {
+		if err := pn.CollectOnce(ctx); err != nil {
+			log.Warn("трафик перед остановкой ядра", "err", err)
 		}
-		// eva-awg рядом — копия бинарника с CAP_NET_ADMIN (так в
-		// Docker-образе): права на сеть получает только процесс
-		// интерфейса, сама панель работает без них.
-		if p := filepath.Join(filepath.Dir(self), "eva-awg"); fileExists(p) {
-			self = p
-		}
-		mgr = &awg.Manager{Bin: self, SocketDir: cfg.AWGSocketDir, Log: log, OnUp: pn.PushAWG}
-		pn.AWG = mgr
-		defer mgr.Stop()
+	})
+	if err != nil {
+		return err
 	}
+	defer cs.close()
+	core, x, mgr := cs.core, cs.x, cs.mgr
+
+	// Остальные серверы — агенты.
+	cert, pin, err := panel.LoadIdentity(ctx, st)
+	if err != nil {
+		return fmt.Errorf("ключ панели для агентов: %w", err)
+	}
+	pn.Remotes = &panel.Remotes{Store: st, Cert: cert, Log: log}
 
 	// Сборщик: сверяет пользователей с ядрами, забирает трафик,
 	// применяет лимиты и сроки.
@@ -114,7 +71,7 @@ func serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	var serverPanel server.Panel = pn
 
 	srv := &server.Server{DB: d, Store: st, Xray: x, Panel: serverPanel, Token: token, Log: log,
-		SubURL: cfg.SubURL, SubListen: cfg.SubListen}
+		SubURL: cfg.SubURL, SubListen: cfg.SubListen, Remotes: pn.Remotes, PanelPin: pin}
 	if mgr != nil {
 		srv.AWG = mgr.Statuses
 	}
@@ -235,6 +192,11 @@ func (s *supervisor) Apply(ctx context.Context, config []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	old := s.cfg
+	// Тот же конфиг у работающего ядра — перезапуск не нужен (агент
+	// получает состояние каждые 30 секунд).
+	if old != nil && bytes.Equal(old, config) && s.proc.State().Running {
+		return nil
+	}
 	// Restart сначала проверяет конфиг (`xray run -test`); трафик
 	// забираем только если конфиг годен и ядро правда будет остановлено.
 	if err := xray.Test(ctx, s.proc.Bin, config); err != nil {

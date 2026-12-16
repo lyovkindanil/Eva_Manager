@@ -1,0 +1,29 @@
+# Агент Eva Manager в Docker: этот сервер под управлением панели на другом.
+# Ключ даёт панель («Серверы» → «Добавить сервер»):
+#
+#   EVA_AGENT_KEY=eva1_… docker compose -f docker-compose.agent.yml up -d
+#
+# Ключ запоминается в томе (agent.key), при следующих запусках его можно
+# не задавать. Сеть хоста: порты подключений задаёт панель. Порт агента
+# (по умолчанию 7443/tcp) откройте в файрволе для адреса панели.
+services:
+  eva-agent:
+    image: ghcr.io/lyovkindanil/eva-manager:latest
+    # Без опубликованного образа — сборка из исходников:
+    #   docker compose -f docker-compose.agent.yml up -d --build
+    build: .
+    command: agent
+    network_mode: host
+    restart: unless-stopped
+    # AmneziaWG: интерфейсы awg0… и NAT для клиентов.
+    cap_add: [NET_ADMIN]
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      EVA_AGENT_KEY: ${EVA_AGENT_KEY:-}
+      EVA_AGENT_LISTEN: 0.0.0.0:${EVA_AGENT_PORT:-7443}
+    volumes:
+      - eva-agent:/var/lib/eva-manager
+
+volumes:
+  eva-agent:

@@ -78,8 +78,8 @@ func newSubToken() string {
 
 // CreateUser создаёт пользователя: UUID и токен подписки генерируются.
 // trafficLimit в байтах (0 — без лимита), нулевое expiresAt — бессрочно.
-// Доступ открывается ко всем включённым инбаундам узла, на интерфейсах
-// AmneziaWG узла выдаются пиры.
+// Доступ открывается ко всем включённым инбаундам узла nodeID (пустой —
+// всех серверов), на его интерфейсах AmneziaWG выдаются пиры.
 func (s *Store) CreateUser(ctx context.Context, nodeID, name, note string, trafficLimit int64, expiresAt time.Time) (*User, error) {
 	if name == "" {
 		return nil, errors.New("пустое имя пользователя")
@@ -109,7 +109,7 @@ func (s *Store) CreateUser(ctx context.Context, nodeID, name, note string, traff
 		// Доступ ко всем включённым инбаундам узла и пиры на всех
 		// интерфейсах AmneziaWG.
 		if _, err := tx.Exec(ctx, `INSERT INTO user_inbounds (user_id, inbound_id)
-			SELECT ?, id FROM inbounds WHERE node_id = ? AND enabled`, u.ID, nodeID); err != nil {
+			SELECT ?, id FROM inbounds WHERE (? = '' OR node_id = ?) AND enabled`, u.ID, nodeID, nodeID); err != nil {
 			return err
 		}
 		return addUserPeers(ctx, tx, nodeID, u.ID, u.CreatedAt.Unix())
@@ -206,16 +206,21 @@ func (s *Store) AddUserTraffic(ctx context.Context, id, day string, up, down int
 		if _, err := tx.Exec(ctx, `UPDATE users SET traffic_used = traffic_used + ? WHERE id = ?`, up+down, id); err != nil {
 			return err
 		}
-		// upsert в общем подмножестве SQLite и PostgreSQL.
-		if _, err := tx.Exec(ctx, `UPDATE traffic_daily SET uplink = uplink + ?, downlink = downlink + ?
-			WHERE user_id = ? AND day = ?`, up, down, id, day); err != nil {
-			return err
-		}
-		_, err := tx.Exec(ctx, `INSERT INTO traffic_daily (user_id, day, uplink, downlink)
-			SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM traffic_daily WHERE user_id = ? AND day = ?)`,
-			id, day, up, down, id, day)
-		return err
+		return addDaily(ctx, tx, id, day, up, down)
 	})
+}
+
+// addDaily — трафик в суточную запись (upsert в общем подмножестве
+// SQLite и PostgreSQL).
+func addDaily(ctx context.Context, tx *db.Tx, id, day string, up, down int64) error {
+	if _, err := tx.Exec(ctx, `UPDATE traffic_daily SET uplink = uplink + ?, downlink = downlink + ?
+		WHERE user_id = ? AND day = ?`, up, down, id, day); err != nil {
+		return err
+	}
+	_, err := tx.Exec(ctx, `INSERT INTO traffic_daily (user_id, day, uplink, downlink)
+		SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM traffic_daily WHERE user_id = ? AND day = ?)`,
+		id, day, up, down, id, day)
+	return err
 }
 
 // TrafficDay — трафик пользователя за сутки UTC.

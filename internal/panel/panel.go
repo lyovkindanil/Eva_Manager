@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lyovkindanil/Eva_Manager/internal/awg"
 	"github.com/lyovkindanil/Eva_Manager/internal/inbound"
 	"github.com/lyovkindanil/Eva_Manager/internal/store"
 	"github.com/lyovkindanil/Eva_Manager/internal/xray"
@@ -35,10 +36,28 @@ type Core interface {
 	Apply(ctx context.Context, config []byte) error
 }
 
-// Panel — локальный узел: база панели плюс работающие ядра — Xray и
-// интерфейсы AmneziaWG.
+// Source — откуда узел берёт инбаунды и активных пользователей: база
+// панели (*store.Store) или состояние, присланное агенту (node.Source).
+type Source interface {
+	Inbounds(ctx context.Context, nodeID string) ([]inbound.Inbound, error)
+	ActiveUsersForInbound(ctx context.Context, inboundID string) ([]store.User, error)
+	AWGInterfaces(ctx context.Context, nodeID string) ([]awg.Interface, error)
+	ActiveAWGPeers(ctx context.Context, interfaceID string) ([]awg.Peer, error)
+	AWGPeerUsers(ctx context.Context, interfaceID string) (map[string]string, error)
+}
+
+// Panel — база панели плюс работающие на этом сервере ядра — Xray и
+// интерфейсы AmneziaWG — и агенты остальных серверов (Remotes).
+//
+// Методы *Local работают только с ядрами этого сервера; их же вызывает
+// агент, у которого вместо базы — Source с присланным состоянием.
 type Panel struct {
+	// Store — база панели; на агенте nil.
 	Store *store.Store
+	// Source — источник данных для ядер этого сервера; nil — Store.
+	Source Source
+	// Remotes — агенты других серверов; nil — только этот сервер.
+	Remotes *Remotes
 	// API — gRPC Xray; nil — Xray не найден, работает только AmneziaWG.
 	API XrayAPI
 	// Core — горячее применение конфига; nil — недоступно (ядром
@@ -57,6 +76,16 @@ type Panel struct {
 	awgSeen map[string]*awgCounters
 }
 
+func (p *Panel) src() Source {
+	if p.Source != nil {
+		return p.Source
+	}
+	return p.Store
+}
+
+// managed — ядрами этого сервера управляет панель.
+func (p *Panel) managed() bool { return p.Core != nil || p.AWG != nil }
+
 func (p *Panel) now() time.Time {
 	if p.Now != nil {
 		return p.Now()
@@ -71,19 +100,30 @@ func (p *Panel) log() *slog.Logger {
 	return slog.Default()
 }
 
-// ApplyConfig собирает конфиг Xray из инбаундов базы и применяет его к
+// ApplyConfig применяет конфиг на всех серверах: на этом (ApplyLocal) и
+// на серверах агентов. Ошибки серверов собираются вместе, с их именами.
+func (p *Panel) ApplyConfig(ctx context.Context) error {
+	var errs []error
+	if p.managed() || !p.Remotes.Any(ctx) {
+		errs = append(errs, p.ApplyLocal(ctx))
+	}
+	errs = append(errs, p.Remotes.PushAll(ctx))
+	return errors.Join(errs...)
+}
+
+// ApplyLocal собирает конфиг Xray из инбаундов базы и применяет его к
 // ядру без перезапуска панели. Попытка — успешная или нет — пишется в
 // историю версий: последняя с TestOK — рабочая, по ней делается откат.
 // При успехе сверяет пользователей с новым ядром (инбаунды могли
 // появиться или исчезнуть).
-func (p *Panel) ApplyConfig(ctx context.Context) error {
-	if p.Core == nil && p.AWG == nil {
+func (p *Panel) ApplyLocal(ctx context.Context) error {
+	if !p.managed() {
 		return errors.New("ядро не управляется панелью, применение недоступно")
 	}
 	if p.Core == nil {
 		return p.syncAWG(ctx)
 	}
-	inbounds, err := p.Store.Inbounds(ctx, p.NodeID)
+	inbounds, err := p.src().Inbounds(ctx, p.NodeID)
 	if err != nil {
 		return err
 	}
@@ -96,8 +136,10 @@ func (p *Panel) ApplyConfig(ctx context.Context) error {
 	if applyErr != nil {
 		output = applyErr.Error()
 	}
-	if _, err := p.Store.SaveConfigVersion(ctx, p.NodeID, string(config), applyErr == nil, output); err != nil {
-		p.log().Warn("версия конфига не записана", "err", err)
+	if p.Store != nil {
+		if _, err := p.Store.SaveConfigVersion(ctx, p.NodeID, string(config), applyErr == nil, output); err != nil {
+			p.log().Warn("версия конфига не записана", "err", err)
+		}
 	}
 	if applyErr != nil {
 		if p.AWG != nil {
@@ -106,16 +148,22 @@ func (p *Panel) ApplyConfig(ctx context.Context) error {
 		return applyErr
 	}
 	p.log().Info("конфиг применён к ядру", "inbounds", len(inbounds))
-	return p.SyncUsers(ctx)
+	return p.SyncLocal(ctx)
 }
 
-// SyncUsers сверяет пользователей каждого включённого инбаунда с базой:
+// SyncUsers сверяет пользователей с ядрами всех серверов: этого
+// (SyncLocal) и серверов агентов (им уходит новое состояние).
+func (p *Panel) SyncUsers(ctx context.Context) error {
+	return errors.Join(p.SyncLocal(ctx), p.Remotes.PushAll(ctx))
+}
+
+// SyncLocal сверяет пользователей каждого включённого инбаунда с базой:
 // добавляет активных, убирает остальных (выключенных, истёкших, с
 // исчерпанным лимитом, удалённых или потерявших доступ к инбаунду).
 // Идемпотентно: ответы Xray «уже есть» и «не найден» — не ошибки.
 // То же для пиров AmneziaWG; заодно запускает и останавливает процессы
 // интерфейсов по базе.
-func (p *Panel) SyncUsers(ctx context.Context) error {
+func (p *Panel) SyncLocal(ctx context.Context) error {
 	var errs []error
 	if p.AWG != nil {
 		if err := p.syncAWG(ctx); err != nil {
@@ -125,7 +173,7 @@ func (p *Panel) SyncUsers(ctx context.Context) error {
 	if p.API == nil {
 		return errors.Join(errs...)
 	}
-	inbounds, err := p.Store.Inbounds(ctx, p.NodeID)
+	inbounds, err := p.src().Inbounds(ctx, p.NodeID)
 	if err != nil {
 		return errors.Join(append(errs, err)...)
 	}
@@ -141,7 +189,7 @@ func (p *Panel) SyncUsers(ctx context.Context) error {
 }
 
 func (p *Panel) syncInbound(ctx context.Context, in inbound.Inbound) error {
-	users, err := p.Store.ActiveUsersForInbound(ctx, in.ID)
+	users, err := p.src().ActiveUsersForInbound(ctx, in.ID)
 	if err != nil {
 		return err
 	}
@@ -175,69 +223,73 @@ func (p *Panel) syncInbound(ctx context.Context, in inbound.Inbound) error {
 	return nil
 }
 
-// CollectOnce — один тик сборщика: забрать приращения трафика из ядра
-// (со сбросом счётчиков), записать в базу, пересчитать статусы и при
-// изменениях сразу сверить пользователей с ядром.
-func (p *Panel) CollectOnce(ctx context.Context) error {
+// CollectLocal забирает из ядер этого сервера приращения трафика с
+// прошлого вызова (счётчики Xray сбрасываются) по id пользователей.
+// Ошибка одного интерфейса AmneziaWG не мешает вернуть остальное.
+func (p *Panel) CollectLocal(ctx context.Context) (map[string]xray.Traffic, error) {
 	traffic := map[string]xray.Traffic{}
-	var collectErr error
 	if p.API != nil {
 		t, err := p.API.UserTraffic(ctx, true)
 		if err != nil {
-			return err
+			return traffic, err
 		}
 		traffic = t
 	}
+	var err error
 	if p.AWG != nil {
-		// Ошибка одного интерфейса не мешает учесть остальное.
-		collectErr = p.collectAWG(ctx, traffic)
+		err = p.collectAWG(ctx, traffic)
 	}
-	users, err := p.Store.Users(ctx)
-	if err != nil {
-		return err
-	}
-	known := make(map[string]bool, len(users))
-	for _, u := range users {
-		known[u.ID] = true
-	}
-	now := p.now()
-	day := now.UTC().Format("2006-01-02")
-	for id, t := range traffic {
-		if !known[id] || (t.Uplink == 0 && t.Downlink == 0) {
-			continue
+	return traffic, err
+}
+
+// CollectOnce — один тик сборщика: забрать трафик со всех серверов
+// (здесь — со сбросом счётчиков, у агентов — с подтверждением),
+// записать в базу, пересчитать статусы и при изменениях сразу сверить
+// пользователей с ядрами. Недоступный сервер не мешает учесть остальные.
+func (p *Panel) CollectOnce(ctx context.Context) error {
+	var errs []error
+	if p.managed() || p.API != nil {
+		traffic, err := p.CollectLocal(ctx)
+		if err != nil {
+			errs = append(errs, err)
 		}
-		if err := p.Store.AddUserTraffic(ctx, id, day, t.Uplink, t.Downlink); err != nil {
-			return err
+		day := p.now().UTC().Format("2006-01-02")
+		if err := p.Store.AddTraffic(ctx, p.NodeID, "", day, traffic); err != nil {
+			return errors.Join(append(errs, err)...)
 		}
 	}
+	errs = append(errs, p.Remotes.CollectAll(ctx, p.now()))
 	// Статусы пересчитываются по фактам: продление (сброс трафика, новый
 	// срок) само возвращает пользователя в строй.
+	users, err := p.Store.Users(ctx)
+	if err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	now := p.now()
 	changed := false
 	for _, u := range users {
-		if t, ok := traffic[u.ID]; ok {
-			u.TrafficUsed += t.Uplink + t.Downlink
-		}
 		if st := u.ComputeStatus(now); st != u.Status {
 			if err := p.Store.SetUserStatus(ctx, u.ID, st); err != nil {
-				return err
+				return errors.Join(append(errs, err)...)
 			}
 			p.log().Info("статус пользователя", "name", u.Name, "status", st)
 			changed = true
 		}
 	}
 	if changed {
-		return errors.Join(collectErr, p.SyncUsers(ctx))
+		errs = append(errs, p.SyncUsers(ctx))
 	}
-	return collectErr
+	return errors.Join(errs...)
 }
 
-// Run — цикл сборщика до отмены ctx: SyncUsers при старте (с повторами,
-// пока ядро не поднимется), дальше сверка и сбор каждые Tick. Попутно
+// Run — цикл сборщика до отмены ctx: SyncLocal при старте (с повторами,
+// пока ядро не поднимется; недоступные агенты не держат старт), дальше
+// сверка и сбор каждые Tick. Попутно
 // ловит перезапуск ядра: после него список пользователей пуст, и
 // SyncUsers возвращает всех на место.
 func (p *Panel) Run(ctx context.Context) {
 	for {
-		if err := p.SyncUsers(ctx); err == nil {
+		if err := p.SyncLocal(ctx); err == nil {
 			break
 		} else {
 			p.log().Warn("сверка с ядром: повторю", "err", err)
@@ -247,6 +299,9 @@ func (p *Panel) Run(ctx context.Context) {
 			return
 		case <-time.After(2 * time.Second):
 		}
+	}
+	if err := p.Remotes.PushAll(ctx); err != nil {
+		p.log().Warn("серверы", "err", err)
 	}
 	tick := time.NewTicker(Tick)
 	defer tick.Stop()

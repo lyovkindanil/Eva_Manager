@@ -4,7 +4,15 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/lyovkindanil/Eva_Manager/main/install.sh | sudo sh
 #
+# Агент — этот сервер под управлением панели на другом (ключ и готовую
+# команду даёт панель: «Серверы» → «Добавить сервер»):
+#
+#   curl -fsSL …/install.sh | sudo sh -s -- --agent eva1_…
+#
 # Параметры (после `sh -s --`, если скрипт идёт через curl):
+#   --agent ключ      поставить агента с ключом из панели (или EVA_AGENT_KEY);
+#                     повторный запуск с новым ключом меняет ключ
+#   --agent-port порт порт агента для панели (по умолчанию 7443)
 #   --version 1.2.3   версия выпуска (по умолчанию — последняя; или EVA_VERSION)
 #   --file путь.tar.gz  поставить из скачанного архива выпуска
 #   --listen адрес    адрес панели для нового файла настроек (по умолчанию 127.0.0.1:8080)
@@ -30,6 +38,8 @@ sub_port=2096
 yes=0
 start=1
 uninstall=0
+agent_key=${EVA_AGENT_KEY:-}
+agent_port=7443
 
 say() { printf '%s\n' "$*"; }
 die() {
@@ -46,11 +56,16 @@ while [ $# -gt 0 ]; do
 	--yes | -y) yes=1; shift ;;
 	--no-start) start=0; shift ;;
 	--uninstall) uninstall=1; shift ;;
-	-h | --help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+	--agent) agent_key=${2:?--agent: нужен ключ из панели}; shift 2 ;;
+	--agent-port) agent_port=${2:?--agent-port: нужен порт}; shift 2 ;;
+	-h | --help) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
 	*) die "неизвестный параметр $1 (см. --help)" ;;
 	esac
 done
 version=${version#v}
+agent=0
+[ -n "$agent_key" ] && agent=1
+case "$agent_key" in '' | eva1_*) ;; *) die "ключ агента должен начинаться с eva1_ (скопируйте команду из панели целиком)" ;; esac
 
 [ "$(id -u)" = 0 ] || die "нужен root: sudo sh install.sh"
 [ "$(uname -s)" = Linux ] || die "нужен Linux"
@@ -122,9 +137,22 @@ ask_yes() { # вопрос
 	case "$ans" in [nNнН]*) return 1 ;; *) return 0 ;; esac
 }
 
-# Новая установка: панель и подписки не должны столкнуться с другой
-# панелью (3x-ui держит подписки на 2096, Hiddify — 443) или wg-easy.
-if [ ! -f "$etc/env" ]; then
+# Агент там, где уже стоит панель, — почти наверняка ошибка: свой сервер
+# панель ведёт сама.
+if [ "$agent" = 1 ] && [ -f "$etc/env" ] && ! grep -q '^EVA_MODE=agent' "$etc/env"; then
+	die "на этом сервере уже стоит панель Eva Manager — агент ей не нужен (свой сервер панель ведёт сама)"
+fi
+if [ "$agent" = 0 ] && [ -f "$etc/env" ] && grep -q '^EVA_MODE=agent' "$etc/env"; then
+	say "Здесь стоит агент Eva Manager — обновляю его."
+	agent=2 # обновление агента с прежним ключом
+fi
+if [ "$agent" = 1 ] && [ ! -f "$etc/env" ] && port_busy tcp "$agent_port"; then
+	die "порт агента $(describe tcp "$agent_port") занят: задайте другой (--agent-port) и тот же порт у сервера в панели"
+fi
+
+# Новая установка панели: панель и подписки не должны столкнуться с
+# другой панелью (3x-ui держит подписки на 2096, Hiddify — 443) или wg-easy.
+if [ "$agent" = 0 ] && [ ! -f "$etc/env" ]; then
 	listen_host=${listen%:*}
 	listen_port=${listen##*:}
 	busy=
@@ -217,6 +245,24 @@ if ! id eva >/dev/null 2>&1; then
 fi
 install -d -m 0700 -o eva -g eva "$data"
 install -d -m 0750 -o root -g eva "$etc"
+if [ "$agent" = 1 ] && [ ! -f "$etc/env" ]; then
+	cat >"$etc/env" <<EOF
+# Агент Eva Manager: этим сервером управляет панель на другом сервере.
+# После изменения: systemctl restart eva-manager
+EVA_MODE=agent
+
+# Адрес, на котором агент ждёт панель (TCP). Порт должен совпадать с
+# портом сервера в панели; откройте его в файрволе для адреса панели.
+EVA_AGENT_LISTEN=0.0.0.0:$agent_port
+EOF
+	chown root:eva "$etc/env"
+	chmod 0640 "$etc/env"
+fi
+if [ "$agent" = 1 ]; then
+	# Ключ — только в каталоге данных (0600, владелец eva).
+	printf '%s\n' "$agent_key" >"$tmp/agent.key"
+	install -m 0600 -o eva -g eva "$tmp/agent.key" "$data/agent.key"
+fi
 if [ ! -f "$etc/env" ]; then
 	cat >"$etc/env" <<EOF
 # Настройки Eva Manager. После изменения: systemctl restart eva-manager
@@ -275,6 +321,34 @@ if [ "$was_active" = 1 ]; then
 else
 	systemctl start eva-manager
 	verb=установлен
+fi
+
+if [ "$agent" != 0 ]; then
+	port=$(
+		set -a
+		. "$etc/env"
+		set +a
+		echo "${EVA_AGENT_LISTEN##*:}"
+	)
+	i=0
+	while [ $i -lt 20 ] && ! port_busy tcp "$port"; do
+		sleep 1
+		i=$((i + 1))
+	done
+	if ! systemctl is-active --quiet eva-manager || ! port_busy tcp "$port"; then
+		say "Агент Eva Manager $installed $verb, но не слушает порт $port."
+		say "Журнал: journalctl -u eva-manager -n 50"
+		exit 1
+	fi
+	say ""
+	say "Агент Eva Manager $installed $verb и ждёт панель на порту $port/tcp."
+	if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q 'Status: active'; then
+		say "  Включён ufw — откройте порт для панели: ufw allow from <IP панели> to any port $port proto tcp"
+	fi
+	say "  Панель подключится сама в течение 30 секунд: сервер станет «в сети»."
+	say "  Порты подключений (VLESS — TCP, AmneziaWG — UDP) тоже откройте в файрволе."
+	say "  Журнал: journalctl -u eva-manager -f"
+	exit 0
 fi
 
 # Ждём, пока панель ответит, и показываем токен первого запуска.

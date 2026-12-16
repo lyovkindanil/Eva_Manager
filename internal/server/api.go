@@ -14,7 +14,6 @@ import (
 	"github.com/lyovkindanil/Eva_Manager/internal/awg"
 	"github.com/lyovkindanil/Eva_Manager/internal/inbound"
 	"github.com/lyovkindanil/Eva_Manager/internal/store"
-	"github.com/lyovkindanil/Eva_Manager/internal/sysnet"
 )
 
 // SettingSubURL — внешний адрес подписок, заданный в интерфейсе
@@ -48,6 +47,7 @@ func (s *Server) routes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/settings", s.getSettings)
 	api.HandleFunc("PUT /api/settings", s.putSettings)
 	api.HandleFunc("POST /api/apply", s.xrayApply)
+	s.nodeRoutes(api)
 }
 
 func (s *Server) node(ctx context.Context) (*store.Node, error) {
@@ -147,16 +147,12 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) {
 	if in.Note != nil {
 		note = *in.Note
 	}
-	node, err := s.node(r.Context())
-	if err != nil {
-		s.fail(w, err)
-		return
-	}
 	if _, err := s.Store.UserByName(r.Context(), strings.TrimSpace(*in.Name)); err == nil {
 		writeError(w, http.StatusConflict, "пользователь с таким именем уже есть")
 		return
 	}
-	u, err := s.Store.CreateUser(r.Context(), node.ID, strings.TrimSpace(*in.Name), note, limit, exp)
+	// Доступ — ко всем серверам.
+	u, err := s.Store.CreateUser(r.Context(), "", strings.TrimSpace(*in.Name), note, limit, exp)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -430,6 +426,7 @@ func asciiName(s string) string {
 // InboundView — инбаунд без приватных ключей.
 type InboundView struct {
 	ID          string `json:"id"`
+	NodeID      string `json:"node_id"`
 	Name        string `json:"name"`
 	Protocol    string `json:"protocol"`
 	Port        int    `json:"port"`
@@ -444,7 +441,7 @@ type InboundView struct {
 
 func inboundView(in inbound.Inbound) InboundView {
 	pbk, _ := in.Reality.PublicKey()
-	v := InboundView{ID: in.ID, Name: in.Name, Protocol: in.Protocol, Port: in.Port, Host: in.LinkHost, Enabled: in.Enabled,
+	v := InboundView{ID: in.ID, NodeID: in.NodeID, Name: in.Name, Protocol: in.Protocol, Port: in.Port, Host: in.LinkHost, Enabled: in.Enabled,
 		Dest: in.Reality.Dest, PublicKey: pbk, Encryption: in.Reality.Encryption != nil, Fingerprint: in.Reality.Fingerprint}
 	if len(in.Reality.ShortIDs) > 0 {
 		v.ShortID = in.Reality.ShortIDs[0]
@@ -452,13 +449,13 @@ func inboundView(in inbound.Inbound) InboundView {
 	return v
 }
 
+// listInbounds — инбаунды всех серверов (node_id — чей).
 func (s *Server) listInbounds(w http.ResponseWriter, r *http.Request) {
-	node, err := s.node(r.Context())
-	if err != nil {
+	if _, err := s.node(r.Context()); err != nil {
 		s.fail(w, err)
 		return
 	}
-	list, err := s.Store.Inbounds(r.Context(), node.ID)
+	list, err := s.Store.Inbounds(r.Context(), r.URL.Query().Get("node"))
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -471,6 +468,8 @@ func (s *Server) listInbounds(w http.ResponseWriter, r *http.Request) {
 }
 
 type inboundInput struct {
+	// NodeID — сервер; пусто — сервер панели.
+	NodeID     string `json:"node_id"`
 	Name       string `json:"name"`
 	Host       string `json:"host"`
 	Port       int    `json:"port"`
@@ -499,20 +498,29 @@ func (s *Server) createInbound(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	node, err := s.node(r.Context())
+	node, err := s.nodeForCreate(r.Context(), in.NodeID)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusBadRequest, "сервер не найден")
+		return
+	}
 	if err != nil {
 		s.fail(w, err)
 		return
 	}
+	host := strings.TrimSpace(in.Host)
+	if host == "" {
+		host = node.Address // адрес сервера по умолчанию
+	}
+	sys := s.systemOf(r.Context(), node)
 	if in.Port == 0 {
 		list, err := s.Store.Inbounds(r.Context(), node.ID)
 		if err != nil {
 			s.fail(w, err)
 			return
 		}
-		in.Port = inbound.NextPort(list, sysnet.TCPBusy)
+		in.Port = inbound.NextPort(list, sys.tcpBusy)
 	}
-	ib, err := inbound.NewVLESSReality(store.NewID(), node.ID, strings.TrimSpace(in.Name), in.Port, strings.TrimSpace(in.Host), strings.TrimSpace(in.Dest))
+	ib, err := inbound.NewVLESSReality(store.NewID(), node.ID, strings.TrimSpace(in.Name), in.Port, host, strings.TrimSpace(in.Dest))
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -523,7 +531,7 @@ func (s *Server) createInbound(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := s.portFree(r.Context(), node.ID, "tcp", ib.Port, ""); err != nil {
+	if err := s.portFree(r.Context(), node.ID, "tcp", ib.Port, "", sys); err != nil {
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
@@ -536,8 +544,8 @@ func (s *Server) createInbound(w http.ResponseWriter, r *http.Request) {
 
 // portFree — порт не занят другим инбаундом узла (TCP) или интерфейсом
 // AmneziaWG (UDP) и, для TCP, не слушается другой программой (UDP
-// проверяет awg.NewOnNode).
-func (s *Server) portFree(ctx context.Context, nodeID, proto string, port int, except string) error {
+// проверяет awg.NewOnNode). sys — занятое на сервере nodeID (systemOf).
+func (s *Server) portFree(ctx context.Context, nodeID, proto string, port int, except string, sys system) error {
 	if proto == "tcp" {
 		list, err := s.Store.Inbounds(ctx, nodeID)
 		if err != nil {
@@ -548,7 +556,7 @@ func (s *Server) portFree(ctx context.Context, nodeID, proto string, port int, e
 				return fmt.Errorf("порт %d уже у инбаунда %q", port, in.Name)
 			}
 		}
-		if sysnet.TCPBusy(port) {
+		if sys.tcpBusy(port) {
 			return fmt.Errorf("порт %d занят другой программой (другой панелью или веб-сервером) — укажите другой или оставьте поле пустым, панель подберёт свободный", port)
 		}
 		return nil
@@ -604,6 +612,7 @@ func (s *Server) deleteInbound(w http.ResponseWriter, r *http.Request) {
 // AWGView — интерфейс AmneziaWG без приватного ключа.
 type AWGView struct {
 	ID        string          `json:"id"`
+	NodeID    string          `json:"node_id"`
 	Name      string          `json:"name"`
 	Iface     string          `json:"iface"`
 	Port      int             `json:"port"`
@@ -620,25 +629,28 @@ type AWGView struct {
 
 func (s *Server) awgView(in awg.Interface) AWGView {
 	pub, _ := awg.PublicKey(in.Settings.PrivateKey)
-	v := AWGView{ID: in.ID, Name: in.Name, Iface: in.Iface, Port: in.Port, Host: in.LinkHost, Enabled: in.Enabled,
+	v := AWGView{ID: in.ID, NodeID: in.NodeID, Name: in.Name, Iface: in.Iface, Port: in.Port, Host: in.LinkHost, Enabled: in.Enabled,
 		Subnet: in.Settings.Subnet, MTU: in.Settings.MTU, DNS: in.Settings.DNS, PublicKey: pub, Obf: in.Settings.Obf}
-	if s.AWG != nil {
-		for _, st := range s.AWG() {
-			if st.ID == in.ID {
-				v.Running, v.Problem = st.Running, st.Problem
-			}
+	var statuses []awg.Status
+	if st := s.Remotes.State(in.NodeID); st.Agent != nil {
+		statuses = st.Agent.AWG // сервер с агентом
+	} else if s.AWG != nil {
+		statuses = s.AWG()
+	}
+	for _, st := range statuses {
+		if st.ID == in.ID {
+			v.Running, v.Problem = st.Running, st.Problem
 		}
 	}
 	return v
 }
 
 func (s *Server) listAWG(w http.ResponseWriter, r *http.Request) {
-	node, err := s.node(r.Context())
-	if err != nil {
+	if _, err := s.node(r.Context()); err != nil {
 		s.fail(w, err)
 		return
 	}
-	list, err := s.Store.AWGInterfaces(r.Context(), node.ID)
+	list, err := s.Store.AWGInterfaces(r.Context(), r.URL.Query().Get("node"))
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -650,12 +662,9 @@ func (s *Server) listAWG(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, out)
 }
 
-// awgSystem — занятые в системе UDP-порты и подсети для новых интерфейсов.
-func awgSystem() awg.System {
-	return awg.System{UDPBusy: sysnet.UDPBusy, Nets: sysnet.Networks()}
-}
-
 type awgInput struct {
+	// NodeID — сервер; пусто — сервер панели.
+	NodeID string `json:"node_id"`
 	Name   string `json:"name"`
 	Host   string `json:"host"`
 	Port   int    `json:"port"`
@@ -669,7 +678,11 @@ func (s *Server) createAWG(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	node, err := s.node(ctx)
+	node, err := s.nodeForCreate(ctx, in.NodeID)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusBadRequest, "сервер не найден")
+		return
+	}
 	if err != nil {
 		s.fail(w, err)
 		return
@@ -679,13 +692,19 @@ func (s *Server) createAWG(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	a, err := awg.NewOnNode(store.NewID(), node.ID, awg.Options{Name: strings.TrimSpace(in.Name), Host: strings.TrimSpace(in.Host),
-		Port: in.Port, Subnet: strings.TrimSpace(in.Subnet), DNS: strings.TrimSpace(in.DNS), System: awgSystem()}, existing)
+	host := strings.TrimSpace(in.Host)
+	if host == "" {
+		host = node.Address
+	}
+	sys := s.systemOf(ctx, node)
+	a, err := awg.NewOnNode(store.NewID(), node.ID, awg.Options{Name: strings.TrimSpace(in.Name), Host: host,
+		Port: in.Port, Subnet: strings.TrimSpace(in.Subnet), DNS: strings.TrimSpace(in.DNS),
+		System: awg.System{UDPBusy: sys.udpBusy, Nets: sys.nets}}, existing)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := s.portFree(ctx, node.ID, "udp", a.Port, ""); err != nil {
+	if err := s.portFree(ctx, node.ID, "udp", a.Port, "", sys); err != nil {
 		writeError(w, http.StatusConflict, err.Error())
 		return
 	}
@@ -698,12 +717,7 @@ func (s *Server) createAWG(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) awgOr404(w http.ResponseWriter, r *http.Request) *awg.Interface {
-	node, err := s.node(r.Context())
-	if err != nil {
-		s.fail(w, err)
-		return nil
-	}
-	list, err := s.Store.AWGInterfaces(r.Context(), node.ID)
+	list, err := s.Store.AWGInterfaces(r.Context(), "")
 	if err != nil {
 		s.fail(w, err)
 		return nil

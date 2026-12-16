@@ -1,13 +1,32 @@
 // Ответы API панели (internal/server). Вход — cookie сессии; изменяющие
 // запросы несут заголовок X-Eva-Request (защита от CSRF).
 
+// Сервер: этот (is_local) или с агентом. Состояние у агента — по
+// последнему обмену с панелью (раз в 30 секунд и после изменений).
 export type Node = {
   id: string;
   name: string;
   address: string;
   is_local: boolean;
+  agent_port?: number;
+  traffic_used: number;
   created_at: string;
+  online: boolean;
+  last_seen?: string;
+  error?: string;
+  apply_error?: string;
+  sync_error?: string;
+  agent_version?: string;
+  xray?: XrayStatus;
+  awg: AWGStatus[];
+  inbounds: number;
+  awg_count: number;
 };
+
+// Как поставить агента: ключ и готовые команды.
+export type Install = { key: string; port: number; script: string; docker: string };
+
+export type NodeWithInstall = Node & { install: Install };
 
 export type XrayStatus = {
   installed: boolean;
@@ -61,6 +80,7 @@ export type TrafficDay = { day: string; uplink: number; downlink: number };
 
 export type Inbound = {
   id: string;
+  node_id: string;
   name: string;
   protocol: string;
   port: number;
@@ -75,6 +95,7 @@ export type Inbound = {
 
 export type AWG = {
   id: string;
+  node_id: string;
   name: string;
   iface: string;
   port: number;
@@ -144,16 +165,25 @@ export const api = {
   awgConfURL: (id: string, awg: string) => `/api/users/${id}/awg/${awg}`,
 
   inbounds: () => get<Inbound[]>("/api/inbounds"),
-  createInbound: (p: { name: string; host: string; port?: number; dest?: string; encryption?: boolean }) =>
+  createInbound: (p: { node_id?: string; name: string; host: string; port?: number; dest?: string; encryption?: boolean }) =>
     call<ApplyResult<Inbound>>("POST", "/api/inbounds", p),
   patchInbound: (id: string, enabled: boolean) => call<ApplyResult<Inbound>>("PATCH", `/api/inbounds/${id}`, { enabled }),
   deleteInbound: (id: string) => call<ApplyResult<never>>("DELETE", `/api/inbounds/${id}`),
 
   awg: () => get<AWG[]>("/api/awg"),
-  createAWG: (p: { name?: string; host: string; port?: number; subnet?: string; dns?: string }) =>
+  createAWG: (p: { node_id?: string; name?: string; host: string; port?: number; subnet?: string; dns?: string }) =>
     call<AWG>("POST", "/api/awg", p),
   patchAWG: (id: string, enabled: boolean) => call<AWG>("PATCH", `/api/awg/${id}`, { enabled }),
   deleteAWG: (id: string) => call("DELETE", `/api/awg/${id}`),
+
+  nodes: () => get<Node[]>("/api/nodes"),
+  createNode: (p: { name: string; address: string; agent_port?: number }) => call<NodeWithInstall>("POST", "/api/nodes", p),
+  patchNode: (id: string, p: { name?: string; address?: string; agent_port?: number }) => call<Node>("PATCH", `/api/nodes/${id}`, p),
+  deleteNode: (id: string) => call("DELETE", `/api/nodes/${id}`),
+  nodeInstall: (id: string) => get<NodeWithInstall>(`/api/nodes/${id}/install`),
+  rekeyNode: (id: string) => call<NodeWithInstall>("POST", `/api/nodes/${id}/rekey`),
+  syncNode: (id: string) => call<Node>("POST", `/api/nodes/${id}/sync`),
+  nodeLogs: (id: string) => get<{ lines: string[] }>(`/api/nodes/${id}/logs`),
 
   settings: () => get<Settings>("/api/settings"),
   putSettings: (s: { sub_url: string }) => call<Settings>("PUT", "/api/settings", s),

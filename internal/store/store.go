@@ -37,14 +37,23 @@ func NewID() string {
 	return hex.EncodeToString(b)
 }
 
-// Node — сервер, которым управляет панель.
+// Node — сервер, которым управляет панель: этот (IsLocal) или сервер с
+// агентом.
 type Node struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Address   string    `json:"address"`
-	IsLocal   bool      `json:"is_local"`
-	CreatedAt time.Time `json:"created_at"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Address string `json:"address"`
+	IsLocal bool   `json:"is_local"`
+	// AgentKey — seed ключа агента (hex); наружу не отдаётся.
+	AgentKey  string `json:"-"`
+	AgentPort int    `json:"agent_port,omitempty"`
+	// TrafficAck — последняя записанная порция трафика агента.
+	TrafficAck  string    `json:"-"`
+	TrafficUsed int64     `json:"traffic_used"`
+	CreatedAt   time.Time `json:"created_at"`
 }
+
+const nodeCols = `id, name, address, is_local, agent_key, agent_port, traffic_ack, traffic_used, created_at`
 
 // LocalNodeName — имя узла панели по умолчанию.
 const LocalNodeName = "Этот сервер"
@@ -56,7 +65,7 @@ func (s *Store) EnsureLocalNode(ctx context.Context) (*Node, error) {
 	var n *Node
 	err := s.db.InTx(ctx, func(tx *db.Tx) error {
 		var err error
-		n, err = scanNode(tx.QueryRow(ctx, `SELECT id, name, address, is_local, created_at FROM nodes WHERE is_local = ? ORDER BY created_at LIMIT 1`, true))
+		n, err = scanNode(tx.QueryRow(ctx, `SELECT `+nodeCols+` FROM nodes WHERE is_local = ? ORDER BY created_at LIMIT 1`, true))
 		if err == nil {
 			return nil
 		}
@@ -76,7 +85,7 @@ func (s *Store) EnsureLocalNode(ctx context.Context) (*Node, error) {
 
 // Nodes — все узлы, локальный первым.
 func (s *Store) Nodes(ctx context.Context) ([]Node, error) {
-	rows, err := s.db.Query(ctx, `SELECT id, name, address, is_local, created_at FROM nodes ORDER BY is_local DESC, created_at, id`)
+	rows, err := s.db.Query(ctx, `SELECT `+nodeCols+` FROM nodes ORDER BY is_local DESC, created_at, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +106,7 @@ type scanner interface{ Scan(...any) error }
 func scanNode(r scanner) (*Node, error) {
 	var n Node
 	var created int64
-	if err := r.Scan(&n.ID, &n.Name, &n.Address, &n.IsLocal, &created); err != nil {
+	if err := r.Scan(&n.ID, &n.Name, &n.Address, &n.IsLocal, &n.AgentKey, &n.AgentPort, &n.TrafficAck, &n.TrafficUsed, &created); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}

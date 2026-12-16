@@ -1,6 +1,7 @@
 // Команда eva-manager — веб-панель для серверов на Xray-core и AmneziaWG.
 //
 //	eva-manager serve        запустить панель (по умолчанию)
+//	eva-manager agent        агент на другом сервере под управлением панели
 //	eva-manager apply        применить конфиг из базы к работающему ядру
 //	eva-manager awg-run      процесс интерфейса AmneziaWG (запускает панель)
 //	eva-manager migrate      применить миграции базы и выйти
@@ -29,7 +30,12 @@ import (
 func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	slog.SetDefault(log)
-	cmd := "serve"
+	// Без команды — EVA_MODE (так systemd-юнит запускает агента), иначе
+	// панель.
+	cmd := os.Getenv("EVA_MODE")
+	if cmd == "" {
+		cmd = "serve"
+	}
 	if len(os.Args) > 1 {
 		cmd = os.Args[1]
 	}
@@ -66,12 +72,18 @@ func run(ctx context.Context, cmd string, log *slog.Logger) error {
 		return nil
 	case "serve":
 		return serve(ctx, cfg, log)
+	case "healthcheck":
+		return healthcheck(ctx, cfg)
+	case "agent":
+		return agentCmd(ctx, cfg, log, os.Args[2:])
 	case "inbound":
 		return inboundCmd(ctx, cfg, os.Args[2:])
 	case "user":
 		return userCmd(ctx, cfg, os.Args[2:])
 	case "awg":
 		return awgCmd(ctx, cfg, os.Args[2:])
+	case "node":
+		return nodeCmd(ctx, cfg, os.Args[2:])
 	case "admin":
 		return adminCmd(ctx, cfg, os.Args[2:])
 	case "apply":
@@ -111,11 +123,15 @@ func run(ctx context.Context, cmd string, log *slog.Logger) error {
 const usage = `Использование: eva-manager <команда>
 
   serve          запустить панель (по умолчанию)
+  agent          агент: этот сервер под управлением панели на другом
+                 (ключ — из панели, «Серверы» → «Добавить»)
   inbound        инбаунды: add | list | del
   awg            AmneziaWG: add | list | del | enable | disable
+  node           серверы с агентами: add | list | install | del
   user           пользователи: add | list | show | conf | del | enable | disable | reset-traffic
   apply          применить конфиг из базы к работающему ядру и AmneziaWG
   admin          администратор веб-интерфейса: passwd [--name admin]
+  healthcheck    жив ли процесс (панель или агент) — для Docker HEALTHCHECK
   token          токен для API, CLI и мастера первого запуска
   migrate        применить миграции базы и выйти
   xray-config    напечатать конфиг Xray (из базы)
@@ -130,5 +146,7 @@ const usage = `Использование: eva-manager <команда>
   EVA_SUB_LISTEN    отдельный адрес только для подписок, например 0.0.0.0:2096
   EVA_SUB_URL       внешний адрес подписок, например https://vpn.example.com:2096
   EVA_AWG_SOCKET_DIR каталог UAPI-сокетов AmneziaWG (по умолчанию /var/run/amneziawg, как у awg show)
+  EVA_AGENT_KEY     ключ подключения агента eva1_… (запоминается в EVA_DATA_DIR/agent.key)
+  EVA_AGENT_LISTEN  адрес агента (по умолчанию 0.0.0.0:7443)
   EVA_TOKEN         токен администратора для eva-manager apply (по умолчанию EVA_DATA_DIR/admin.token)
 `

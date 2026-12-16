@@ -33,8 +33,16 @@ func inboundCmd(ctx context.Context, cfg *config.Config, args []string) error {
 		port := fs.Int("port", 0, "порт (по умолчанию 443, если занят — 8443, 2053…)")
 		dest := fs.String("dest", "", "сайт маскировки «хост:443» (по умолчанию из проверенного списка)")
 		enc := fs.Bool("encryption", false, "включить VLESS Encryption (mlkem768x25519plus, native/0rtt/600s)")
+		on := fs.String("node", "", "сервер (eva-manager node list); по умолчанию сервер панели")
 		if err := fs.Parse(args[1:]); err != nil {
 			return err
+		}
+		node, err := nodeByName(ctx, st, *on)
+		if err != nil {
+			return err
+		}
+		if *host == "" {
+			*host = node.Address
 		}
 		if *name == "" || *host == "" {
 			return errors.New("нужны --name и --host")
@@ -43,15 +51,19 @@ func inboundCmd(ctx context.Context, cfg *config.Config, args []string) error {
 		if err != nil {
 			return err
 		}
+		busy := sysnet.TCPBusy
+		if !node.IsLocal { // занятое на другом сервере отсюда не видно
+			busy = func(int) bool { return false }
+		}
 		if *port == 0 {
-			*port = inbound.NextPort(existing, sysnet.TCPBusy)
+			*port = inbound.NextPort(existing, busy)
 		} else {
 			for _, e := range existing {
 				if e.Port == *port {
 					return fmt.Errorf("порт %d уже у инбаунда %q", *port, e.Name)
 				}
 			}
-			if sysnet.TCPBusy(*port) {
+			if busy(*port) {
 				return fmt.Errorf("порт %d занят другой программой (другой панелью или веб-сервером): укажите другой --port или не указывайте его", *port)
 			}
 		}

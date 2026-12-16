@@ -1,17 +1,27 @@
 import { useState } from "react";
-import { api, type AWG, type Inbound } from "../api";
+import { api, type AWG, type Inbound, type Node } from "../api";
 import { ErrorBanner, Field, Modal, useAction, useAsync } from "../ui";
 
-// Подключения узла: инбаунды Xray (VLESS Reality) и интерфейсы AmneziaWG.
+// Подключения всех серверов: инбаунды Xray (VLESS Reality) и интерфейсы
+// AmneziaWG. С несколькими серверами у каждого видно, на каком он.
 export function Connections() {
   const inbounds = useAsync(api.inbounds, []);
   const awgs = useAsync(api.awg, []);
+  const nodes = useAsync(api.nodes, []);
+  const nodeList = nodes.data ?? [];
+  const nodeName = (id: string) => (nodeList.length > 1 ? nodeList.find((n) => n.id === id)?.name : undefined);
   const [adding, setAdding] = useState<"vless" | "awg" | null>(null);
   const act = useAction();
   const [notice, setNotice] = useState<string | null>(null);
 
   const applied = (r: { applied: boolean; error?: string }) => {
-    setNotice(r.error ? `Сохранено, но Xray не принял конфиг: ${r.error}` : r.applied ? null : "Сохранено. Xray не найден — применится при его запуске.");
+    setNotice(
+      r.error
+        ? `Сохранено, но применилось не везде: ${r.error}`
+        : r.applied
+          ? null
+          : "Сохранено. Xray не найден — применится при его запуске.",
+    );
   };
 
   return (
@@ -27,11 +37,11 @@ export function Connections() {
           </button>
         </div>
       </div>
-      <ErrorBanner error={inbounds.error || awgs.error || act.error} />
+      <ErrorBanner error={inbounds.error || awgs.error || nodes.error || act.error} />
       {notice && <div className="banner warn">{notice}</div>}
       <p className="muted">
-        Каждый пользователь получает доступ ко всем включённым подключениям. Не забудьте открыть порты на сервере: VLESS — TCP,
-        AmneziaWG — UDP.
+        Каждый пользователь получает доступ ко всем включённым подключениям на всех серверах. Не забудьте открыть порты на
+        сервере: VLESS — TCP, AmneziaWG — UDP.
       </p>
 
       <h2>VLESS Reality</h2>
@@ -42,6 +52,7 @@ export function Connections() {
             <InboundRow
               key={i.id}
               i={i}
+              node={nodeName(i.node_id)}
               busy={act.busy}
               onToggle={() =>
                 act.run(async () => {
@@ -69,6 +80,7 @@ export function Connections() {
             <AWGRow
               key={a.id}
               a={a}
+              node={nodeName(a.node_id)}
               busy={act.busy}
               onToggle={() =>
                 act.run(async () => {
@@ -89,6 +101,7 @@ export function Connections() {
       )}
       {adding === "vless" && (
         <AddInbound
+          nodes={nodeList}
           onClose={() => setAdding(null)}
           onDone={(r) => {
             applied(r);
@@ -99,6 +112,7 @@ export function Connections() {
       )}
       {adding === "awg" && (
         <AddAWG
+          nodes={nodeList}
           onClose={() => setAdding(null)}
           onDone={() => {
             setAdding(null);
@@ -110,12 +124,12 @@ export function Connections() {
   );
 }
 
-function InboundRow({ i, busy, onToggle, onDelete }: { i: Inbound; busy: boolean; onToggle: () => void; onDelete: () => void }) {
+function InboundRow({ i, node, busy, onToggle, onDelete }: { i: Inbound; node?: string; busy: boolean; onToggle: () => void; onDelete: () => void }) {
   return (
     <div className="row">
       <span className={`dot ${i.enabled ? "on" : "off"}`} />
       <span className="grow">
-        <span className="row-title">{i.name}</span>
+        <span className="row-title">{i.name}</span> {node && <span className="node-tag">{node}</span>}
         <span className="muted">
           {" "}
           · {i.host}:{i.port} · маскировка {i.dest}
@@ -132,13 +146,13 @@ function InboundRow({ i, busy, onToggle, onDelete }: { i: Inbound; busy: boolean
   );
 }
 
-function AWGRow({ a, busy, onToggle, onDelete }: { a: AWG; busy: boolean; onToggle: () => void; onDelete: () => void }) {
+function AWGRow({ a, node, busy, onToggle, onDelete }: { a: AWG; node?: string; busy: boolean; onToggle: () => void; onDelete: () => void }) {
   const state = !a.enabled ? "выключен" : a.running ? "работает" : "запускается";
   return (
     <div className="row wrap">
       <span className={`dot ${a.enabled && a.running ? "on" : "off"}`} />
       <span className="grow">
-        <span className="row-title">{a.name}</span>
+        <span className="row-title">{a.name}</span> {node && <span className="node-tag">{node}</span>}
         <span className="muted">
           {" "}
           · {a.host}:{a.port}/udp · {a.iface} · {a.subnet} · {state}
@@ -155,16 +169,52 @@ function AWGRow({ a, busy, onToggle, onDelete }: { a: AWG; busy: boolean; onTogg
   );
 }
 
-// Адрес сервера по умолчанию — тот, по которому открыта панель (если это
-// не 127.0.0.1 через SSH-туннель).
-function defaultHost() {
+// Адрес сервера по умолчанию: заданный у сервера, а у сервера панели без
+// адреса — тот, по которому открыта панель (если это не 127.0.0.1 через
+// SSH-туннель).
+function defaultHost(n?: Node) {
+  if (n?.address) return n.address;
+  if (n && !n.is_local) return "";
   const h = window.location.hostname;
   return h === "localhost" || h === "127.0.0.1" || h === "::1" ? "" : h;
 }
 
-function AddInbound({ onClose, onDone }: { onClose: () => void; onDone: (r: { applied: boolean; error?: string }) => void }) {
+// Выбор сервера: только если их несколько.
+function ServerSelect({ nodes, value, onChange }: { nodes: Node[]; value: string; onChange: (id: string) => void }) {
+  if (nodes.length < 2) return null;
+  return (
+    <Field label="Сервер">
+      <select value={value} onChange={(e) => onChange(e.target.value)}>
+        {nodes.map((n) => (
+          <option key={n.id} value={n.id}>
+            {n.name}
+            {n.address ? ` (${n.address})` : ""}
+            {!n.is_local && !n.online ? " — нет связи" : ""}
+          </option>
+        ))}
+      </select>
+    </Field>
+  );
+}
+
+// useServer — выбранный сервер и адрес для ссылок: при смене сервера адрес
+// меняется на его адрес, если его не правили руками.
+function useServer(nodes: Node[]) {
+  const [nodeID, setNodeID] = useState(nodes[0]?.id ?? "");
+  const node = nodes.find((n) => n.id === nodeID) ?? nodes[0];
+  const [host, setHost] = useState(defaultHost(node));
+  const [touched, setTouched] = useState(false);
+  const pick = (id: string) => {
+    setNodeID(id);
+    if (!touched) setHost(defaultHost(nodes.find((n) => n.id === id)));
+  };
+  return { node, nodeID: node?.id ?? "", pick, host, setHost: (h: string) => (setTouched(true), setHost(h)) };
+}
+
+function AddInbound({ nodes, onClose, onDone }: { nodes: Node[]; onClose: () => void; onDone: (r: { applied: boolean; error?: string }) => void }) {
   const [name, setName] = useState("");
-  const [host, setHost] = useState(defaultHost());
+  const srv = useServer(nodes);
+  const { host, setHost } = srv;
   const [port, setPort] = useState("");
   const [dest, setDest] = useState("");
   const [enc, setEnc] = useState(false);
@@ -175,10 +225,11 @@ function AddInbound({ onClose, onDone }: { onClose: () => void; onDone: (r: { ap
         className="form"
         onSubmit={(e) => {
           e.preventDefault();
-          a.run(async () => onDone(await api.createInbound({ name: name.trim(), host: host.trim(), port: port ? Number(port) : 0, dest: dest.trim(), encryption: enc })));
+          a.run(async () => onDone(await api.createInbound({ node_id: srv.nodeID, name: name.trim(), host: host.trim(), port: port ? Number(port) : 0, dest: dest.trim(), encryption: enc })));
         }}
       >
         <ErrorBanner error={a.error} />
+        <ServerSelect nodes={nodes} value={srv.nodeID} onChange={srv.pick} />
         <Field label="Название" hint="Например, NL-1 — видно у клиентов">
           <input autoFocus required value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
@@ -200,16 +251,17 @@ function AddInbound({ onClose, onDone }: { onClose: () => void; onDone: (r: { ap
           </span>
         </label>
         <button className="primary" disabled={a.busy}>
-          {a.busy ? "Проверка конфига и перезапуск Xray…" : "Создать"}
+          {a.busy ? (srv.node && !srv.node.is_local ? "Отправка на сервер, проверка конфига и перезапуск Xray…" : "Проверка конфига и перезапуск Xray…") : "Создать"}
         </button>
       </form>
     </Modal>
   );
 }
 
-function AddAWG({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
+function AddAWG({ nodes, onClose, onDone }: { nodes: Node[]; onClose: () => void; onDone: () => void }) {
   const [name, setName] = useState("");
-  const [host, setHost] = useState(defaultHost());
+  const srv = useServer(nodes);
+  const { host, setHost } = srv;
   const [port, setPort] = useState("");
   const [subnet, setSubnet] = useState("");
   const a = useAction();
@@ -220,12 +272,13 @@ function AddAWG({ onClose, onDone }: { onClose: () => void; onDone: () => void }
         onSubmit={(e) => {
           e.preventDefault();
           a.run(async () => {
-            await api.createAWG({ name: name.trim(), host: host.trim(), port: port ? Number(port) : 0, subnet: subnet.trim() });
+            await api.createAWG({ node_id: srv.nodeID, name: name.trim(), host: host.trim(), port: port ? Number(port) : 0, subnet: subnet.trim() });
             onDone();
           });
         }}
       >
         <ErrorBanner error={a.error} />
+        <ServerSelect nodes={nodes} value={srv.nodeID} onChange={srv.pick} />
         <p className="muted">
           Ключи и маскировка AmneziaWG 2.0 создаются автоматически. Пользователи получат ключ <code>vpn://</code> и файл
           .conf.

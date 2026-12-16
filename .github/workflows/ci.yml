@@ -196,3 +196,78 @@ jobs:
             exit 1
           fi
           sudo test -f /var/lib/eva-manager/eva.db
+
+  agents:
+    name: Агенты (install.sh и Docker)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Архив выпуска и образ
+        run: |
+          (cd web && npm ci && npm run build)
+          scripts/dist.sh 0.0.0-ci amd64 "$RUNNER_TEMP/dist"
+          docker build --build-arg VERSION=ci-${GITHUB_SHA::7} -t eva-manager:ci .
+      # Панель (без своего Xray) и два сервера на том же раннере: агент
+      # через install.sh под systemd (порт 7443) и агент в Docker (7444).
+      - name: Панель и серверы
+        run: |
+          mkdir -p "$RUNNER_TEMP/panel" && tar -xzf "$RUNNER_TEMP/dist/eva-manager_0.0.0-ci_linux_amd64.tar.gz" -C "$RUNNER_TEMP/panel"
+          bin=$(ls -d "$RUNNER_TEMP"/panel/*/)eva-manager
+          export EVA_DATA_DIR=$RUNNER_TEMP/panel/data EVA_LISTEN=127.0.0.1:8090 EVA_XRAY_BIN=/nonexistent
+          mkdir -p "$EVA_DATA_DIR"
+          "$bin" serve >"$RUNNER_TEMP/panel.log" 2>&1 &
+          sleep 2
+          "$bin" node add --name systemd --address 127.0.0.1 --port 7443 | tee add1.log
+          "$bin" node add --name docker --address 127.0.0.1 --port 7444 | tee add2.log
+          "$bin" token >"$RUNNER_TEMP/token"
+          k1=$(grep -o 'eva1_[A-Za-z0-9_-]*' add1.log | head -n1)
+          k2=$(grep -o 'eva1_[A-Za-z0-9_-]*' add2.log | head -n1)
+          # Команда установки из панели, только архив — локальный.
+          sudo sh install.sh --file "$RUNNER_TEMP/dist/eva-manager_0.0.0-ci_linux_amd64.tar.gz" --agent "$k1" </dev/null | tee agent.log
+          grep -q 'ждёт панель на порту 7443' agent.log
+          sudo grep -q '^EVA_MODE=agent' /etc/eva-manager/env
+          test "$(sudo stat -c '%U %a' /var/lib/eva-manager/agent.key)" = "eva 600"
+          # Docker: та же команда, что даёт панель, с локальным образом.
+          docker run -d --name eva-agent --network host --cap-add NET_ADMIN --device /dev/net/tun \
+            -v eva-agent:/var/lib/eva-manager -e EVA_AGENT_KEY="$k2" -e EVA_AGENT_LISTEN=0.0.0.0:7444 \
+            -e EVA_XRAY_API=127.0.0.1:10086 eva-manager:ci agent
+      - name: Подключения на серверах
+        run: |
+          tok=$(cat "$RUNNER_TEMP/token")
+          api() { curl -fsS -H "Authorization: Bearer $tok" -H 'Content-Type: application/json' "$@"; }
+          for i in $(seq 1 40); do
+            n=$(api http://127.0.0.1:8090/api/nodes)
+            if echo "$n" | jq -e '[.[] | select(.is_local | not) | .online and .xray.running] | all and length == 2' >/dev/null; then
+              break
+            fi
+            api -X POST http://127.0.0.1:8090/api/nodes/$(echo "$n" | jq -r '.[1].id')/sync >/dev/null || true
+            api -X POST http://127.0.0.1:8090/api/nodes/$(echo "$n" | jq -r '.[2].id')/sync >/dev/null || true
+            sleep 1
+          done
+          echo "$n" | jq '[.[] | {name, online, error, agent_version, xray: .xray.running}]'
+          echo "$n" | jq -e '[.[] | select(.is_local | not) | .online] | all' >/dev/null
+          s1=$(echo "$n" | jq -r '.[] | select(.name == "systemd") | .id')
+          s2=$(echo "$n" | jq -r '.[] | select(.name == "docker") | .id')
+          api -d "{\"node_id\":\"$s1\",\"name\":\"SYS\",\"port\":21443}" http://127.0.0.1:8090/api/inbounds | tee r1.json
+          api -d "{\"node_id\":\"$s2\",\"name\":\"DOCK\",\"port\":22443}" http://127.0.0.1:8090/api/inbounds | tee r2.json
+          jq -e '.applied' r1.json r2.json
+          api -d '{"name":"ci"}' http://127.0.0.1:8090/api/users | jq -e '.access | length == 2'
+          sudo ss -ltn | grep -q ':21443 '
+          sudo ss -ltn | grep -q ':22443 '
+          # Состояние на сервере агента — с пользователем.
+          sudo jq -e '[.users[]] | flatten | length == 1' /var/lib/eva-manager/agent-state.json
+          docker inspect --format '{{.State.Health.Status}}' eva-agent
+      - name: Журналы
+        if: failure()
+        run: |
+          cat "$RUNNER_TEMP/panel.log"
+          sudo journalctl -u eva-manager -n 80 --no-pager
+          docker logs eva-agent
