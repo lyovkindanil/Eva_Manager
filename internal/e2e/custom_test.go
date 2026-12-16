@@ -34,7 +34,7 @@ func TestXrayCustom(t *testing.T) {
 	defer denied.Close()
 	_, deniedPort, _ := net.SplitHostPort(denied.Listener.Addr().String())
 
-	in, err := inbound.NewHysteria2(store.NewID(), "node", "HY", freeUDPPort(t), "127.0.0.1", false, "")
+	in, err := inbound.NewHysteria2(store.NewID(), "node", "HY", freeUDPPort(t), "127.0.0.1", false, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,7 +57,7 @@ func TestXrayCustom(t *testing.T) {
 	}
 	defer api.Close()
 	uuid := store.NewUUID()
-	if err := api.AddUser(ctx, in.Tag(), in.Protocol, store.NewID(), uuid); err != nil {
+	if err := api.AddUser(ctx, in.Tag(), in.UserProtocol(), store.NewID(), uuid); err != nil {
 		t.Fatal(err)
 	}
 	link, _ := in.Link(uuid, "HY")

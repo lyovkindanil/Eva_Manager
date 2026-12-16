@@ -448,15 +448,30 @@ type InboundView struct {
 	Masquerade string `json:"masquerade,omitempty"`
 	CertSHA256 string `json:"cert_sha256,omitempty"`
 	KeySHA256  string `json:"key_sha256,omitempty"`
+	// ACME — сертификат Let's Encrypt на домен (Hysteria2, VLESS TLS).
+	ACME bool `json:"acme,omitempty"`
+	// VLESS TLS: транспорт (tcp, ws, grpc), путь WebSocket, сервис gRPC.
+	Transport   string `json:"transport,omitempty"`
+	Path        string `json:"path,omitempty"`
+	ServiceName string `json:"service_name,omitempty"`
 }
 
 func inboundView(in inbound.Inbound) InboundView {
 	v := InboundView{ID: in.ID, NodeID: in.NodeID, Name: in.Name, Protocol: in.Protocol, Port: in.Port, Host: in.LinkHost, Enabled: in.Enabled,
 		Network: in.Network()}
+	if c := in.Certs(); c != nil {
+		v.ACME = c.ACME
+		if !c.ACME {
+			v.CertSHA256, _ = c.PinSHA256()
+			v.KeySHA256, _ = c.KeyPinSHA256()
+		}
+	}
 	if h := in.Hysteria; h != nil {
 		v.Obfs, v.Masquerade = h.ObfsPassword != "", h.Masquerade
-		v.CertSHA256, _ = h.PinSHA256()
-		v.KeySHA256, _ = h.KeyPinSHA256()
+		return v
+	}
+	if t := in.TLS; t != nil {
+		v.Transport, v.Path, v.ServiceName, v.Fingerprint = t.Transport, t.Path, t.ServiceName, t.Fingerprint
 		return v
 	}
 	pbk, _ := in.Reality.PublicKey()
@@ -488,7 +503,7 @@ func (s *Server) listInbounds(w http.ResponseWriter, r *http.Request) {
 type inboundInput struct {
 	// NodeID — сервер; пусто — сервер панели.
 	NodeID string `json:"node_id"`
-	// Protocol — vless (по умолчанию) или hysteria2.
+	// Protocol — vless (по умолчанию, Reality), vless-tls или hysteria2.
 	Protocol   string `json:"protocol"`
 	Name       string `json:"name"`
 	Host       string `json:"host"`
@@ -498,6 +513,10 @@ type inboundInput struct {
 	// Obfs и Masquerade — для Hysteria2: salamander и сайт для сканеров.
 	Obfs       bool   `json:"obfs"`
 	Masquerade string `json:"masquerade"`
+	// ACME — сертификат Let's Encrypt на домен host (vless-tls, hysteria2).
+	ACME bool `json:"acme"`
+	// Transport — для vless-tls: tcp (по умолчанию), ws или grpc.
+	Transport string `json:"transport"`
 }
 
 // applyResult — ответ на изменение инбаунда или AmneziaWG: запись в базе
@@ -556,9 +575,11 @@ func (s *Server) createInbound(w http.ResponseWriter, r *http.Request) {
 			err = ib.EnableEncryption("native", "0rtt", 600, "")
 		}
 	case inbound.ProtocolHysteria2:
-		ib, err = inbound.NewHysteria2(store.NewID(), node.ID, strings.TrimSpace(in.Name), in.Port, host, in.Obfs, in.Masquerade)
+		ib, err = inbound.NewHysteria2(store.NewID(), node.ID, strings.TrimSpace(in.Name), in.Port, host, in.ACME, in.Obfs, in.Masquerade)
+	case inbound.ProtocolVLESSTLS:
+		ib, err = inbound.NewVLESSTLS(store.NewID(), node.ID, strings.TrimSpace(in.Name), in.Port, host, strings.TrimSpace(in.Transport), in.ACME)
 	default:
-		err = fmt.Errorf("протокол %q не поддерживается (vless или hysteria2)", proto)
+		err = fmt.Errorf("протокол %q не поддерживается (vless, vless-tls или hysteria2)", proto)
 	}
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())

@@ -75,6 +75,9 @@ func serve(ctx context.Context, cfg *config.Config, log *slog.Logger) error {
 	if mgr != nil {
 		srv.AWG = mgr.Statuses
 	}
+	if pn.Certs != nil {
+		srv.Certs = pn.CertStatuses
+	}
 	servers := []*http.Server{newHTTP(srv.Handler())}
 	addrs := []string{cfg.Listen}
 	if cfg.SubListen != "" {

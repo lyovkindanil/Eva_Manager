@@ -43,7 +43,7 @@ func hysteriaLinkToConnection(t *testing.T, xrayBin string, obfs bool) {
 	defer cancel()
 
 	port := freeUDPPort(t)
-	in, err := inbound.NewHysteria2(store.NewID(), "node", "HY2", port, "127.0.0.1", obfs, "")
+	in, err := inbound.NewHysteria2(store.NewID(), "node", "HY2", port, "127.0.0.1", false, obfs, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func hysteriaLinkToConnection(t *testing.T, xrayBin string, obfs bool) {
 	}
 	defer api.Close()
 	userID, uuid := store.NewID(), store.NewUUID()
-	if err := api.AddUser(ctx, in.Tag(), in.Protocol, userID, uuid); err != nil {
+	if err := api.AddUser(ctx, in.Tag(), in.UserProtocol(), userID, uuid); err != nil {
 		t.Fatalf("пользователь в ядро: %v", err)
 	}
 

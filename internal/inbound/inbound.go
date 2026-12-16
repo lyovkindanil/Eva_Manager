@@ -55,6 +55,8 @@ type Inbound struct {
 	Reality VLESSReality
 	// Hysteria — настройки Hysteria2 (Protocol = hysteria2).
 	Hysteria *Hysteria2 `json:",omitempty"`
+	// TLS — настройки VLESS TLS (Protocol = vless-tls).
+	TLS *VLESSTLS `json:",omitempty"`
 }
 
 // Network — транспорт порта инбаунда: tcp у VLESS, udp у Hysteria2.
@@ -67,10 +69,46 @@ func (in Inbound) Network() string {
 
 // Settings — типизированные настройки протокола (JSON в inbounds.settings).
 func (in Inbound) Settings() any {
-	if in.Protocol == ProtocolHysteria2 {
+	switch in.Protocol {
+	case ProtocolHysteria2:
 		return in.Hysteria
+	case ProtocolVLESSTLS:
+		return in.TLS
 	}
 	return in.Reality
+}
+
+// Certs — сертификат инбаунда; nil у Reality (ему сертификат не нужен).
+func (in Inbound) Certs() *CertPair {
+	switch {
+	case in.Protocol == ProtocolHysteria2 && in.Hysteria != nil:
+		return &in.Hysteria.CertPair
+	case in.Protocol == ProtocolVLESSTLS && in.TLS != nil:
+		return &in.TLS.CertPair
+	}
+	return nil
+}
+
+// ACMEDomain — домен, на который серверу инбаунда нужен сертификат
+// Let's Encrypt; пусто — не нужен.
+func (in Inbound) ACMEDomain() string {
+	if c := in.Certs(); c != nil && c.ACME {
+		return in.LinkHost
+	}
+	return ""
+}
+
+// UserProtocol — как добавлять пользователей в ядро (xray.API.AddUser):
+// "vless" (flow Vision), "vless-noflow" (ws, grpc) или "hysteria2".
+func (in Inbound) UserProtocol() string {
+	switch in.Protocol {
+	case ProtocolVLESSTLS:
+		if in.TLS != nil && in.TLS.Flow() == "" {
+			return "vless-noflow"
+		}
+		return ProtocolVLESS
+	}
+	return in.Protocol
 }
 
 // Tag — тег инбаунда в конфиге Xray и в вызовах gRPC API.
@@ -183,9 +221,20 @@ func (in Inbound) Validate() error {
 		if in.Hysteria == nil {
 			return fmt.Errorf("нет настроек Hysteria2")
 		}
+		if err := in.Hysteria.CertPair.validate(in.LinkHost); err != nil {
+			return err
+		}
 		return in.Hysteria.validate()
+	case ProtocolVLESSTLS:
+		if in.TLS == nil {
+			return fmt.Errorf("нет настроек VLESS TLS")
+		}
+		if err := in.TLS.CertPair.validate(in.LinkHost); err != nil {
+			return err
+		}
+		return in.TLS.validate()
 	default:
-		return fmt.Errorf("протокол %q не поддерживается (%s или %s)", in.Protocol, ProtocolVLESS, ProtocolHysteria2)
+		return fmt.Errorf("протокол %q не поддерживается (%s, %s или %s)", in.Protocol, ProtocolVLESS, ProtocolVLESSTLS, ProtocolHysteria2)
 	}
 	r := in.Reality
 	host, port, err := net.SplitHostPort(r.Dest)

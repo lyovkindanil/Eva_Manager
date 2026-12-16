@@ -116,12 +116,15 @@ func (a *API) AddHysteriaUser(ctx context.Context, tag, email, auth string) erro
 	return a.addUser(ctx, tag, email, &account.Account{Auth: auth})
 }
 
-// AddUser добавляет пользователя в инбаунд протокола protocol ("vless" или
-// "hysteria2"); secret — uuid VLESS или пароль Hysteria2.
+// AddUser добавляет пользователя в инбаунд; protocol — inbound.UserProtocol:
+// "vless" (flow Vision), "vless-noflow" (WebSocket, gRPC) или "hysteria2";
+// secret — uuid VLESS или пароль Hysteria2.
 func (a *API) AddUser(ctx context.Context, tag, protocol, email, secret string) error {
 	switch protocol {
 	case "vless":
 		return a.AddVLESSUser(ctx, tag, email, secret)
+	case "vless-noflow":
+		return a.addUser(ctx, tag, email, &vless.Account{Id: secret})
 	case "hysteria2":
 		return a.AddHysteriaUser(ctx, tag, email, secret)
 	}

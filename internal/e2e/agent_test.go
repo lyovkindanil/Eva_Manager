@@ -191,7 +191,7 @@ func TestAgent(t *testing.T) {
 	}
 
 	// Hysteria2 на том же сервере: тот же Xray агента, тот же учёт.
-	hy, err := inbound.NewHysteria2(store.NewID(), nl.ID, "NL-HY", freeUDPPort(t), nl.Address, true, "")
+	hy, err := inbound.NewHysteria2(store.NewID(), nl.ID, "NL-HY", freeUDPPort(t), nl.Address, false, true, "")
 	if err != nil {
 		t.Fatal(err)
 	}

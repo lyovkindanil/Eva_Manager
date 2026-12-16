@@ -86,7 +86,7 @@ func TestLinkToConnection(t *testing.T) {
 	}
 	defer api.Close()
 	userID, uuid := store.NewID(), store.NewUUID()
-	if err := api.AddUser(ctx, in.Tag(), in.Protocol, userID, uuid); err != nil {
+	if err := api.AddUser(ctx, in.Tag(), in.UserProtocol(), userID, uuid); err != nil {
 		t.Fatalf("пользователь в ядро: %v", err)
 	}
 

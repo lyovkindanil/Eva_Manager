@@ -15,7 +15,7 @@ import (
 
 func newTestHysteria(t *testing.T, obfs bool) Inbound {
 	t.Helper()
-	in, err := NewHysteria2("hy1", "node1", "HY-1", 443, "vpn.example.com", obfs, "")
+	in, err := NewHysteria2("hy1", "node1", "HY-1", 443, "vpn.example.com", false, obfs, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func TestNewHysteria2(t *testing.T) {
 	if len(in.Hysteria.ObfsPassword) < 16 {
 		t.Errorf("пароль salamander: %q", in.Hysteria.ObfsPassword)
 	}
-	ip, err := NewHysteria2("hy2", "node1", "HY-2", 443, "203.0.113.7", false, "")
+	ip, err := NewHysteria2("hy2", "node1", "HY-2", 443, "203.0.113.7", false, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,7 +58,7 @@ func TestHysteriaLinkParsedByVPN4Eva(t *testing.T) {
 		host string
 		obfs bool
 	}{{"vpn.example.com", true}, {"vpn.example.com", false}, {"203.0.113.7", false}, {"2001:db8::1", true}} {
-		in, err := NewHysteria2("hy", "node", "HY", 8443, tc.host, tc.obfs, "")
+		in, err := NewHysteria2("hy", "node", "HY", 8443, tc.host, false, tc.obfs, "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -102,7 +102,7 @@ func TestHysteriaLinkParsedByVPN4Eva(t *testing.T) {
 func TestHysteriaFragment(t *testing.T) {
 	in := newTestHysteria(t, true)
 	in.Hysteria.Masquerade = "https://www.bing.com/"
-	frag, err := in.ConfigFragment()
+	frag, err := in.ConfigFragment(nil)
 	if err != nil {
 		t.Fatal(err)
 	}

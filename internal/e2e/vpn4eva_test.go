@@ -61,7 +61,16 @@ func TestVPN4EvaClient(t *testing.T) {
 	}
 	hysteria := func(obfs bool) func(t *testing.T) inbound.Inbound {
 		return func(t *testing.T) inbound.Inbound {
-			in, err := inbound.NewHysteria2(store.NewID(), "node", "E2E", freeUDPPort(t), "127.0.0.1", obfs, "")
+			in, err := inbound.NewHysteria2(store.NewID(), "node", "E2E", freeUDPPort(t), "127.0.0.1", false, obfs, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return in
+		}
+	}
+	vlessTLS := func(transport string) func(t *testing.T) inbound.Inbound {
+		return func(t *testing.T) inbound.Inbound {
+			in, err := inbound.NewVLESSTLS(store.NewID(), "node", "E2E", freePort(t), "127.0.0.1", transport, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -72,6 +81,9 @@ func TestVPN4EvaClient(t *testing.T) {
 	t.Run("reality+encryption", func(t *testing.T) { vpn4evaClient(t, xrayBin, bench, reality(true)) })
 	t.Run("hysteria2", func(t *testing.T) { vpn4evaClient(t, xrayBin, bench, hysteria(false)) })
 	t.Run("hysteria2+salamander", func(t *testing.T) { vpn4evaClient(t, xrayBin, bench, hysteria(true)) })
+	for _, tr := range []string{inbound.TransportTCP, inbound.TransportWS, inbound.TransportGRPC} {
+		t.Run("vless-tls-"+tr, func(t *testing.T) { vpn4evaClient(t, xrayBin, bench, vlessTLS(tr)) })
+	}
 }
 
 func vpn4evaClient(t *testing.T, xrayBin, bench string, mk func(t *testing.T) inbound.Inbound) {
@@ -96,7 +108,7 @@ func vpn4evaClient(t *testing.T, xrayBin, bench string, mk func(t *testing.T) in
 	}
 	defer api.Close()
 	userID, uuid := store.NewID(), store.NewUUID()
-	if err := api.AddUser(ctx, in.Tag(), in.Protocol, userID, uuid); err != nil {
+	if err := api.AddUser(ctx, in.Tag(), in.UserProtocol(), userID, uuid); err != nil {
 		t.Fatalf("пользователь в ядро: %v", err)
 	}
 	link, err := in.Link(uuid, "тест · E2E")
@@ -113,15 +125,18 @@ func vpn4evaClient(t *testing.T, xrayBin, bench string, mk func(t *testing.T) in
 	targetURL := strings.Replace(target.URL, "127.0.0.1", "localhost", 1)
 
 	profile := map[string]string{"server": link}
-	if in.Hysteria != nil {
+	if c := in.Certs(); c != nil {
 		// Самоподписанный сертификат: приложение запоминает его ключ при
 		// первом подключении (cert_pin профиля). Без отпечатка клиент
 		// сертификат не принимает — проверка в ссылке не отключена.
-		res, err := runBench(ctx, bench, profile, targetURL)
+		// gRPC повторяет неудачное рукопожатие до таймаута: хватит 15 секунд.
+		short, cancel := context.WithTimeout(ctx, 15*time.Second)
+		res, err := runBench(short, bench, profile, targetURL)
+		cancel()
 		if err == nil && res.ok() {
 			t.Fatal("клиент принял самоподписанный сертификат без отпечатка")
 		}
-		pin, err := in.Hysteria.KeyPinSHA256()
+		pin, err := c.KeyPinSHA256()
 		if err != nil {
 			t.Fatal(err)
 		}

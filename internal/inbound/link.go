@@ -28,8 +28,11 @@ func (in Inbound) Link(uuid, name string) (string, error) {
 	if in.LinkHost == "" {
 		return "", fmt.Errorf("инбаунд %q: не задан адрес для ссылки (link_host)", in.Name)
 	}
-	if in.Protocol == ProtocolHysteria2 {
+	switch in.Protocol {
+	case ProtocolHysteria2:
 		return in.hysteriaLink(uuid, name)
+	case ProtocolVLESSTLS:
+		return in.vlessTLSLink(uuid, name)
 	}
 	r := in.Reality
 	pbk, err := r.PublicKey()

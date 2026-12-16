@@ -260,7 +260,7 @@ func (a *agent) handler() http.Handler {
 
 func (a *agent) status() node.Status {
 	x := a.cores.x
-	st := node.Status{Version: buildinfo.Version, AWG: a.cores.awgStatuses()}
+	st := node.Status{Version: buildinfo.Version, AWG: a.cores.awgStatuses(), Certs: a.pn.CertStatuses(context.Background())}
 	st.Xray.Installed = x.Version != ""
 	st.Xray.Version = x.Version
 	if x.Process != nil {
@@ -316,7 +316,11 @@ func (a *agent) configChanged(st node.State) bool {
 	if c.proc == nil {
 		return a.cores.mgr != nil // только AmneziaWG: ApplyLocal = его сверка
 	}
-	cfg, err := inbound.Build(inbound.Options{APIAddr: a.apiAddr, Custom: st.XrayCustom}, st.Inbounds)
+	o := inbound.Options{APIAddr: a.apiAddr, Custom: st.XrayCustom}
+	if a.pn.Certs != nil {
+		o.Certs = a.pn.Certs
+	}
+	cfg, err := inbound.Build(o, st.Inbounds)
 	if err != nil {
 		return true // ApplyLocal вернёт ошибку
 	}

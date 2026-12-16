@@ -1,5 +1,5 @@
 // Сгенерировано scripts/sync-vpn4eva-parser.sh — не править вручную.
-// Источник: github.com/lyovkindanil/Vpn4Eva, коммит 7a5ab396a8731568ccf22b736898b8fcebca3b7a:
+// Источник: github.com/lyovkindanil/Vpn4Eva, коммит ec8277d33e19b280fbcb4f6ac1383fa9d6becdac:
 //   core/internal/profile/server.go
 
 package profile
@@ -7,6 +7,7 @@ package profile
 import (
 	"fmt"
 	"net"
+	"net/url"
 	"strconv"
 	"strings"
 )
@@ -105,6 +106,19 @@ func (s *Server) Security() string {
 	return ""
 }
 
+// CheckedTLS — сервер проверяется по сертификату TLS (Hysteria2, VLESS с
+// security=tls), и проверка не отключена в ссылке. Самоподписанный
+// сертификат такого сервера клиент запоминает при первом подключении.
+func (s *Server) CheckedTLS() bool {
+	switch {
+	case s.Hysteria2 != nil:
+		return !s.Hysteria2.Insecure
+	case s.VLESS != nil:
+		return s.VLESS.Security == "tls" && !s.VLESS.Insecure
+	}
+	return false
+}
+
 // Network — транспорт: tcp, grpc, ws у VLESS; quic у Hysteria2; udp у WireGuard.
 func (s *Server) Network() string {
 	switch {
@@ -144,4 +158,15 @@ func splitHostPort(hostport, proto string) (string, uint16, error) {
 		return "", 0, fmt.Errorf("%s: некорректный порт %q", proto, portStr)
 	}
 	return host, uint16(port), nil
+}
+
+// insecure — в ссылке разрешён сертификат без проверки: insecure=1 (Hysteria2,
+// sing-box) или allowInsecure=1 (v2rayN, 3x-ui).
+func insecure(q url.Values) bool {
+	for _, k := range []string{"insecure", "allowInsecure", "allow_insecure"} {
+		if isTrue(q.Get(k)) {
+			return true
+		}
+	}
+	return false
 }

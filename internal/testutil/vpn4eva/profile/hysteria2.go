@@ -1,5 +1,5 @@
 // Сгенерировано scripts/sync-vpn4eva-parser.sh — не править вручную.
-// Источник: github.com/lyovkindanil/Vpn4Eva, коммит 7a5ab396a8731568ccf22b736898b8fcebca3b7a:
+// Источник: github.com/lyovkindanil/Vpn4Eva, коммит ec8277d33e19b280fbcb4f6ac1383fa9d6becdac:
 //   core/internal/profile/hysteria2.go
 
 package profile
@@ -86,10 +86,7 @@ func parseHysteria2(raw string) (*Server, error) {
 	if h.SNI == "" {
 		h.SNI = q.Get("peer")
 	}
-	switch strings.ToLower(q.Get("insecure")) {
-	case "1", "true":
-		h.Insecure = true
-	}
+	h.Insecure = insecure(q)
 	if alpn := q.Get("alpn"); alpn != "" {
 		h.ALPN = strings.Split(alpn, ",")
 	}

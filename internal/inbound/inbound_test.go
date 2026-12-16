@@ -158,7 +158,7 @@ func TestDecryptionStringMatchesXrayRules(t *testing.T) {
 
 func TestConfigFragmentShape(t *testing.T) {
 	in := newTestInbound(t, true)
-	frag, err := in.ConfigFragment()
+	frag, err := in.ConfigFragment(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -285,7 +285,7 @@ func TestValidate(t *testing.T) {
 		if err := in.Validate(); err == nil {
 			t.Errorf("%s: принят", tc.name)
 		}
-		if _, err := in.ConfigFragment(); err == nil {
+		if _, err := in.ConfigFragment(nil); err == nil {
 			t.Errorf("%s: фрагмент построился", tc.name)
 		}
 	}

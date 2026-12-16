@@ -34,7 +34,9 @@ func inboundCmd(ctx context.Context, cfg *config.Config, args []string) error {
 		dest := fs.String("dest", "", "сайт маскировки «хост:443» (по умолчанию из проверенного списка)")
 		enc := fs.Bool("encryption", false, "включить VLESS Encryption (mlkem768x25519plus, native/0rtt/600s)")
 		on := fs.String("node", "", "сервер (eva-manager node list); по умолчанию сервер панели")
-		proto := fs.String("protocol", inbound.ProtocolVLESS, "протокол: vless (Reality) или hysteria2")
+		proto := fs.String("protocol", inbound.ProtocolVLESS, "протокол: vless (Reality), vless-tls или hysteria2")
+		transport := fs.String("transport", inbound.TransportTCP, "vless-tls: tcp (Vision), ws или grpc")
+		acme := fs.Bool("acme", false, "vless-tls, hysteria2: сертификат Let's Encrypt на домен --host (иначе самоподписанный)")
 		obfs := fs.Bool("obfs", false, "hysteria2: маскировка salamander (не похоже на QUIC)")
 		masq := fs.String("masquerade", "", "hysteria2: сайт для сканеров, например https://www.bing.com/")
 		if err := fs.Parse(args[1:]); err != nil {
@@ -92,9 +94,11 @@ func inboundCmd(ctx context.Context, cfg *config.Config, args []string) error {
 				err = in.EnableEncryption("native", "0rtt", 600, "")
 			}
 		case inbound.ProtocolHysteria2:
-			in, err = inbound.NewHysteria2(store.NewID(), node.ID, *name, *port, *host, *obfs, *masq)
+			in, err = inbound.NewHysteria2(store.NewID(), node.ID, *name, *port, *host, *acme, *obfs, *masq)
+		case inbound.ProtocolVLESSTLS:
+			in, err = inbound.NewVLESSTLS(store.NewID(), node.ID, *name, *port, *host, *transport, *acme)
 		default:
-			err = fmt.Errorf("протокол %q не поддерживается (vless или hysteria2)", *proto)
+			err = fmt.Errorf("протокол %q не поддерживается (vless, vless-tls или hysteria2)", *proto)
 		}
 		if err != nil {
 			return err
@@ -102,10 +106,14 @@ func inboundCmd(ctx context.Context, cfg *config.Config, args []string) error {
 		if err := st.CreateInbound(ctx, in); err != nil {
 			return err
 		}
-		if h := in.Hysteria; h != nil {
-			pin, _ := h.PinSHA256()
-			fmt.Printf("Инбаунд Hysteria2 %q создан: %s:%d/udp, %s\n", in.Name, in.LinkHost, in.Port, encState(in))
-			fmt.Printf("  pinSHA256 %s\n", pin)
+		if c := in.Certs(); c != nil {
+			fmt.Printf("Инбаунд %s %q создан: %s:%d/%s, %s\n", what(in), in.Name, in.LinkHost, in.Port, in.Network(), encState(in))
+			if c.ACME {
+				fmt.Printf("  сертификат Let's Encrypt на %s: сервер получит его сам (нужен свободный TCP-порт 80)\n", in.LinkHost)
+			} else {
+				pin, _ := c.PinSHA256()
+				fmt.Printf("  самоподписанный сертификат, pinSHA256 %s\n", pin)
+			}
 		} else {
 			pbk, _ := in.Reality.PublicKey()
 			fmt.Printf("Инбаунд %q создан: %s:%d, маскировка %s\n", in.Name, in.LinkHost, in.Port, in.Reality.Dest)
@@ -127,12 +135,8 @@ func inboundCmd(ctx context.Context, cfg *config.Config, args []string) error {
 			if !in.Enabled {
 				state = "ВЫКЛ"
 			}
-			what := "VLESS, маскировка " + in.Reality.Dest
-			if in.Hysteria != nil {
-				what = "Hysteria2 (udp)"
-			}
 			fmt.Printf("%-4s %-12s порт %-6d %-40s хост %-24s %s\n",
-				state, in.Name, in.Port, what, in.LinkHost, encState(in))
+				state, in.Name, in.Port, what(in), in.LinkHost, encState(in))
 		}
 		return nil
 	case "del":
@@ -154,7 +158,24 @@ func inboundCmd(ctx context.Context, cfg *config.Config, args []string) error {
 	return errors.New("неизвестная подкоманда inbound " + args[0])
 }
 
+// what — протокол инбаунда для вывода.
+func what(in inbound.Inbound) string {
+	switch {
+	case in.Hysteria != nil:
+		return "Hysteria2 (udp)"
+	case in.TLS != nil:
+		return "VLESS TLS, " + in.TLS.Transport
+	}
+	return "VLESS, маскировка " + in.Reality.Dest
+}
+
 func encState(in inbound.Inbound) string {
+	if t := in.TLS; t != nil {
+		if t.ACME {
+			return "Let's Encrypt"
+		}
+		return "самоподписанный сертификат"
+	}
 	if h := in.Hysteria; h != nil {
 		if h.ObfsPassword != "" {
 			return "salamander"

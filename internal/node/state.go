@@ -5,6 +5,7 @@ import (
 	"net/netip"
 	"sync"
 
+	"github.com/lyovkindanil/Eva_Manager/internal/acme"
 	"github.com/lyovkindanil/Eva_Manager/internal/awg"
 	"github.com/lyovkindanil/Eva_Manager/internal/inbound"
 	"github.com/lyovkindanil/Eva_Manager/internal/store"
@@ -119,6 +120,8 @@ type Status struct {
 	Xray    Xray   `json:"xray"`
 	// AWG — процессы интерфейсов AmneziaWG.
 	AWG []awg.Status `json:"awg"`
+	// Certs — сертификаты Let's Encrypt инбаундов сервера.
+	Certs []acme.Status `json:"certs,omitempty"`
 }
 
 // Xray — состояние Xray на сервере агента.

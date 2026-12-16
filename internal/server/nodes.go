@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/lyovkindanil/Eva_Manager/internal/acme"
 	"github.com/lyovkindanil/Eva_Manager/internal/awg"
 	"github.com/lyovkindanil/Eva_Manager/internal/node"
 	"github.com/lyovkindanil/Eva_Manager/internal/panel"
@@ -50,8 +51,10 @@ type NodeView struct {
 	AgentVersion string       `json:"agent_version,omitempty"`
 	Xray         *XrayStatus  `json:"xray,omitempty"`
 	AWG          []awg.Status `json:"awg"`
-	Inbounds     int          `json:"inbounds"`
-	AWGCount     int          `json:"awg_count"`
+	// Certs — сертификаты Let's Encrypt инбаундов сервера.
+	Certs    []acme.Status `json:"certs"`
+	Inbounds int           `json:"inbounds"`
+	AWGCount int           `json:"awg_count"`
 }
 
 // Install — как поставить агента на сервер.
@@ -63,7 +66,7 @@ type Install struct {
 }
 
 func (s *Server) nodeView(ctx context.Context, n store.Node) (NodeView, error) {
-	v := NodeView{Node: n, AWG: []awg.Status{}}
+	v := NodeView{Node: n, AWG: []awg.Status{}, Certs: []acme.Status{}}
 	inbs, err := s.Store.Inbounds(ctx, n.ID)
 	if err != nil {
 		return v, err
@@ -80,6 +83,9 @@ func (s *Server) nodeView(ctx context.Context, n store.Node) (NodeView, error) {
 		if s.AWG != nil {
 			v.AWG = s.AWG()
 		}
+		if s.Certs != nil {
+			v.Certs = s.Certs(ctx)
+		}
 		return v, nil
 	}
 	if v.AgentPort == 0 {
@@ -93,6 +99,9 @@ func (s *Server) nodeView(ctx context.Context, n store.Node) (NodeView, error) {
 		v.Xray = &XrayStatus{Installed: a.Xray.Installed, Version: a.Xray.Version, State: a.Xray.State, Problem: a.Xray.Problem, API: a.Xray.Running}
 		if a.AWG != nil {
 			v.AWG = a.AWG
+		}
+		if a.Certs != nil {
+			v.Certs = a.Certs
 		}
 	}
 	if !st.Online && st.Error == "" && st.LastSeen.IsZero() {

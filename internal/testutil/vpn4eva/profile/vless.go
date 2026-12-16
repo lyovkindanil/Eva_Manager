@@ -1,5 +1,5 @@
 // Сгенерировано scripts/sync-vpn4eva-parser.sh — не править вручную.
-// Источник: github.com/lyovkindanil/Vpn4Eva, коммит 7a5ab396a8731568ccf22b736898b8fcebca3b7a:
+// Источник: github.com/lyovkindanil/Vpn4Eva, коммит ec8277d33e19b280fbcb4f6ac1383fa9d6becdac:
 //   core/internal/profile/vless.go (импорт vlessenc переписан на локальную копию)
 
 // Package profile описывает пользовательский профиль подключения:
@@ -18,15 +18,17 @@ import (
 
 // VLESS — разобранная ссылка vless:// (формат Xray/v2rayN).
 type VLESS struct {
-	Name        string
-	UUID        string
-	Server      string
-	Port        uint16
-	Flow        string // например xtls-rprx-vision
-	Network     string // tcp | grpc | ws
-	Security    string // reality | tls | none
-	SNI         string
-	ALPN        []string
+	Name     string
+	UUID     string
+	Server   string
+	Port     uint16
+	Flow     string // например xtls-rprx-vision
+	Network  string // tcp | grpc | ws
+	Security string // reality | tls | none
+	SNI      string
+	ALPN     []string
+	// Insecure — TLS без проверки сертификата (самоподписанный на сервере).
+	Insecure    bool
 	Fingerprint string // uTLS fingerprint: chrome, firefox, ...
 	PublicKey   string // Reality: pbk
 	ShortID     string // Reality: sid
@@ -73,6 +75,7 @@ func ParseVLESS(raw string) (*VLESS, error) {
 		Network:     strings.ToLower(q.Get("type")),
 		Security:    strings.ToLower(q.Get("security")),
 		SNI:         q.Get("sni"),
+		Insecure:    insecure(q),
 		Fingerprint: q.Get("fp"),
 		PublicKey:   q.Get("pbk"),
 		ShortID:     q.Get("sid"),
