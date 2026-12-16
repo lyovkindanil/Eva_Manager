@@ -682,9 +682,9 @@ type AWGView struct {
 	PublicKey string          `json:"public_key"`
 	Obf       awg.Obfuscation `json:"obfuscation"`
 	// Plain — обычный WireGuard (без маскировки).
-	Plain bool `json:"plain"`
-	Running   bool            `json:"running"`
-	Problem   string          `json:"problem,omitempty"`
+	Plain   bool   `json:"plain"`
+	Running bool   `json:"running"`
+	Problem string `json:"problem,omitempty"`
 }
 
 func (s *Server) awgView(in awg.Interface) AWGView {
